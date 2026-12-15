@@ -21,7 +21,10 @@ import com.macle.royaleassist.overlay.PillButton
 /** Status line while the RoyaleAPI check is running. */
 const val VERIFY_CHECKING = "Checking RoyaleAPI... tap the checkbox if one appears."
 
-/** Status line once a real RoyaleAPI page has loaded. */
+/** Status when a real RoyaleAPI page loaded but no Cloudflare clearance cookie is available yet. */
+const val VERIFY_WAITING_FOR_CLEARANCE = "Page loaded; waiting for Cloudflare access..."
+
+/** Status line once a real RoyaleAPI page has loaded and the clearance cookie is present. */
 const val VERIFY_DONE = "Verified. Returning..."
 
 /**
