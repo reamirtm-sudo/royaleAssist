@@ -30,6 +30,17 @@ object VerifyCheck {
     const val CLEARANCE_COOKIE = "cf_clearance"
 
     /**
+     * Checks the Cookie header by cookie name, rather than substring. A non-empty value is required
+     * because the verifier must not report success before Cloudflare has issued its clearance token.
+     */
+    fun hasClearanceCookie(cookieHeader: String?): Boolean =
+        cookieHeader.orEmpty().split(';').any { part ->
+            val cookie = part.trim()
+            cookie.substringBefore('=') == CLEARANCE_COOKIE &&
+                cookie.substringAfter('=', "").isNotBlank()
+        }
+
+    /**
      * NSHTTPCookie property keys that describe a cookie by itself. WebKit's cookies also carry
      * `StoragePartition` (Cloudflare sets `cf_clearance` as a CHIPS `Partitioned` cookie): a copy
      * with that key lands in NSHTTPCookieStorage under the partition, where plain NSURLSession
