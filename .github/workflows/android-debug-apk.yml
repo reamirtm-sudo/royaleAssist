@@ -3,7 +3,11 @@ name: Android debug APK
 on:
   push:
     branches:
+      - main
       - fix/cloudflare-clearance-verification
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
