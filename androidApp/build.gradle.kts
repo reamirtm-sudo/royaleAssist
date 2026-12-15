@@ -13,7 +13,7 @@ val keystoreProperties = rootProject.file("keystore.properties").takeIf { it.exi
 
 android {
     namespace = "com.macle.royaleassist"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.macle.royaleassist"
