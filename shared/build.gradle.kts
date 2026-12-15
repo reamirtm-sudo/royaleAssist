@@ -42,7 +42,7 @@ val generateFixturePath = tasks.register("generateFixturePath") {
 kotlin {
     android {
         namespace = "com.macle.royaleassist.shared"
-        compileSdk = 36
+        compileSdk = 37
         minSdk = 26
 
         compilerOptions {
