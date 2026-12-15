@@ -31,7 +31,7 @@ jobs:
           SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platform-tools" "platforms;android-37"
+          "$SDKMANAGER" "platform-tools" "platforms;android-36"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
       - name: Run shared tests and build debug APK
