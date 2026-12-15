@@ -17,6 +17,7 @@ import com.macle.royaleassist.L
 import com.macle.royaleassist.ui.RoyalTheme
 import com.macle.royaleassist.ui.VERIFY_CHECKING
 import com.macle.royaleassist.ui.VERIFY_DONE
+import com.macle.royaleassist.ui.VERIFY_WAITING_FOR_CLEARANCE
 import com.macle.royaleassist.ui.VerifyScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,8 +26,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Shows royaleapi.com in a WebView so the user can pass the Cloudflare check once ("Verify you are
  * human"). The `cf_clearance` cookie lands in the shared WebView [CookieManager] and [HttpClients]
- * reuses it (with the same WebView User-Agent) for plain HTTP requests. Closes itself as soon as
- * a real RoyaleAPI page has loaded. The chrome around the WebView is the shared [VerifyScreen].
+ * reuses it (with the same WebView User-Agent) for plain HTTP requests. Closes itself only after a
+ * real RoyaleAPI page has loaded and the clearance cookie is available.
  */
 class VerifyActivity : ComponentActivity() {
     private lateinit var web: WebView
@@ -62,6 +63,7 @@ class VerifyActivity : ComponentActivity() {
     }
 
     private var done = false
+    private var waitingForClearanceLogged = false
 
     private val poll = object : Runnable {
         override fun run() {
@@ -75,10 +77,20 @@ class VerifyActivity : ComponentActivity() {
         if (done) return
         val title = web.title.orEmpty()
         if (!VerifyCheck.passed(title, web.url)) return
+
+        val cookieManager = CookieManager.getInstance()
+        if (!VerifyCheck.hasClearanceCookie(cookieManager.getCookie(RoyaleApiWeb.BASE))) {
+            status.value = VERIFY_WAITING_FOR_CLEARANCE
+            if (!waitingForClearanceLogged) {
+                L.w("verify: RoyaleAPI page loaded but cf_clearance is not available yet")
+                waitingForClearanceLogged = true
+            }
+            return
+        }
+
+        cookieManager.flush()
         done = true
-        CookieManager.getInstance().flush()
-        val ok = CookieManager.getInstance().getCookie(RoyaleApiWeb.BASE)?.contains("cf_clearance=") == true
-        L.i("verify: passed ('$title'), cf_clearance=$ok")
+        L.i("verify: passed ('$title'), cf_clearance=true")
         RoyaleApiHealth.shared.reportOk("verifier")
         _verified.value = _verified.value + 1
         status.value = VERIFY_DONE
