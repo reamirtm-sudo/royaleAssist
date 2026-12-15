@@ -26,12 +26,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Install Android SDK packages
+      - name: Install Android SDK Platform 37.0
         run: |
           SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platform-tools" "platforms;android-36"
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-37.0"
+          test -d "${ANDROID_HOME}/platforms/android-37.0"
+          if [ ! -e "${ANDROID_HOME}/platforms/android-37" ]; then
+            ln -s android-37.0 "${ANDROID_HOME}/platforms/android-37"
+          fi
+          test -d "${ANDROID_HOME}/platforms/android-37"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
       - name: Run shared tests and build debug APK
