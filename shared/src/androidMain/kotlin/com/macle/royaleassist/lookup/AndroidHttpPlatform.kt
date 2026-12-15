@@ -58,7 +58,7 @@ class AndroidHttpPlatform(private val context: Context) : HttpPlatform {
     }
 
     override fun hasClearanceCookie(): Boolean = runCatching {
-        CookieManager.getInstance().getCookie(RoyaleApiWeb.BASE)?.contains("cf_clearance=") == true
+        VerifyCheck.hasClearanceCookie(CookieManager.getInstance().getCookie(RoyaleApiWeb.BASE))
     }.getOrDefault(false)
 
     /**
