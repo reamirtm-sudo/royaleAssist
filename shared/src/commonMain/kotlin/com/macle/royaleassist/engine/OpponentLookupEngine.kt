@@ -16,6 +16,7 @@ import com.macle.royaleassist.util.nowMillis
  */
 interface OpponentLookupDataSource {
     suspend fun searchPlayers(query: String, exact: Boolean): PlayerSearchResponse
+    suspend fun searchClanMembers(clanName: String): PlayerSearchResponse = PlayerSearchResponse(emptyList())
     suspend fun loadLatestDeck(playerTag: String): LatestDeckResult
 
     /** Optional enrichment. A failure here must never invalidate a deck already delivered. */
@@ -41,7 +42,7 @@ class OpponentLookupEngine(
 
         emit(LookupEvent.StageChanged(LookupStage.SEARCHING_PLAYERS))
         val searchStarted = clock()
-        val searches = coroutineScope {
+        var searches = coroutineScope {
             hypotheses.flatMap { hypothesis ->
                 listOf(true, false).map { exact ->
                     async {
@@ -56,11 +57,32 @@ class OpponentLookupEngine(
                 }
             }.awaitAll()
         }
-        val searchMs = (clock() - searchStarted).coerceAtLeast(0)
-        val hits = searches.flatMap { it.candidates }
-        val needsVerification = searches.any { it.needsVerification }
+        var searchMs = (clock() - searchStarted).coerceAtLeast(0)
+        val searchClues = clues.copy(names = hypotheses)
+        var hits = searches.flatMap { it.candidates }
+        var needsVerification = searches.any { it.needsVerification }
+        var resolution = ranker.resolve(searchClues, hits)
 
-        when (val resolution = ranker.resolve(clues, hits)) {
+        // If name searches produced no reliable match, use the visible clan as a bounded fallback.
+        // This is not a blind guess: returned members are scored against the same OCR name evidence.
+        if (resolution is CandidateResolution.NoMatch && !clues.clan.isNullOrBlank() && !needsVerification) {
+            emit(LookupEvent.StageChanged(LookupStage.SEARCHING_CLAN))
+            val clanStarted = clock()
+            val clanResponse = try {
+                dataSource.searchClanMembers(clues.clan)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PlayerSearchResponse(emptyList(), errors = listOf(e.message ?: e::class.simpleName.orEmpty()))
+            }
+            searchMs += (clock() - clanStarted).coerceAtLeast(0)
+            searches = searches + clanResponse
+            hits = hits + clanResponse.candidates
+            needsVerification = needsVerification || clanResponse.needsVerification
+            resolution = ranker.resolve(searchClues, hits)
+        }
+
+        when (resolution) {
             is CandidateResolution.Ambiguous -> {
                 emit(LookupEvent.CandidatesAmbiguous(resolution.candidates))
                 emit(LookupEvent.Failed(LookupProblem.PLAYER_AMBIGUOUS, "Several players match the available name and clan evidence."))
