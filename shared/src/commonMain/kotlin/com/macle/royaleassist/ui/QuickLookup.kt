@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -130,7 +131,7 @@ fun QuickLookup(
         Row(verticalAlignment = Alignment.CenterVertically) {
             PillButton(if (busy) "Searching…" else "Search player", primary = true) { run() }
             if (busy) {
-                Spacer(Modifier.padding(start = 12.dp))
+                Spacer(Modifier.width(10.dp))
                 CircularProgressIndicator(modifier = Modifier.height(20.dp), color = Royal.Elixir, strokeWidth = 2.dp)
                 Text("Checking identity", modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
             }
