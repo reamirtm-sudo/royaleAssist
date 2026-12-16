@@ -761,7 +761,7 @@ class OverlayService : Service() {
             log = listOf(why) + hit.result.log,
         )
         lastScreenKeys = com.macle.royaleassist.cache.ScreenCache.keyOf(e)?.let { com.macle.royaleassist.cache.ScreenCache.Keys(it, e.nameText, e.clanText) }
-        showPanel(PanelState.Result(listOfNotNull(nameLine, clanLine), pick, result), pinRequested = keepPinned)
+        showPanel(PanelState.Result(listOfNotNull(nameLine, clanLine), pick, result), pinRequested = keepPinned || result.strongMatch)
         app.appScope.launch { runCatching { app.cache.touch(e.tag, System.currentTimeMillis(), com.macle.royaleassist.cache.PlayerEntity.VIA_SCREENSHOT) } }
         if (save) {
             val timings = mapOf("capture" to tCapture, "screenHash" to tHash, "total" to total)
