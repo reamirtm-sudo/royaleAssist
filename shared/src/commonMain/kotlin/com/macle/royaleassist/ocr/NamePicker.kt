@@ -16,8 +16,17 @@ data class NamePick(
     val trophies: Int? = null,
     /** Emoji or symbols around the name that OCR skipped (see [NamePicker.isDecorated]). */
     val decorated: Boolean = false,
+    /** True when a user explicitly chose this text line from the OCR result. */
+    val nameSelectedManually: Boolean = false,
 ) {
-    fun hint() = com.macle.royaleassist.lookup.ScreenHint(clan?.text, noClan && clan == null, league, trophies, decorated)
+    fun hint() = com.macle.royaleassist.lookup.ScreenHint(
+        clan = clan?.text,
+        noClan = noClan && clan == null,
+        league = league,
+        trophies = trophies,
+        decorated = decorated,
+        nameConfidence = if (nameSelectedManually) null else name?.confidence,
+    )
 }
 
 /**
@@ -133,7 +142,10 @@ object NamePicker {
         val slot = clanFor(name, clanCandidates(lines, null) + lines.filter { ClanText.isNoClanPlaceholder(it.text) })
         val noClan = slot != null && ClanText.isNoClanPlaceholder(slot.text)
         val (league, trophies) = rankInfo(name, lines)
-        return NamePick(name, slot?.takeUnless { noClan }, "chosen by the user", noClan, league, trophies)
+        return NamePick(
+            name, slot?.takeUnless { noClan }, "chosen by the user", noClan, league, trophies,
+            nameSelectedManually = true,
+        )
     }
 
     /**
