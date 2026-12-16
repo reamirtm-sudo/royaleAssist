@@ -117,7 +117,7 @@ class ClanTriStateTest {
         assertNull(p.clan)
         assertTrue(p.noClan)
         assertEquals(5, p.league)
-        assertEquals(ScreenHint(null, true, 5, null), p.hint())
+        assertEquals(ScreenHint(null, true, 5, null, nameConfidence = 0.8f), p.hint())
         // Trophy screens: "No Clan" then "9403".
         val q = NamePicker.pick(
             listOf(
