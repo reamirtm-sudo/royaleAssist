@@ -6,6 +6,7 @@ on:
       - main
       - fix/cloudflare-clearance-verification
       - perf/latin-ocr-fast-path
+      - rewrite/clean-engine-v1
   pull_request:
     branches:
       - main
