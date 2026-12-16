@@ -70,9 +70,9 @@ data class LookupResult(
     val needsVerification: Boolean = false,
     /** False when the pick is only the best weak candidate (name or clan did not fully match). */
     val strongMatch: Boolean = false,
-    /** The player's deck in their most recent battle (only fetched when the deck view is on). */
+    /** The player's deck in their most recent battle. Loaded independently of display layout. */
     val lastBattle: LastBattle? = null,
-    /** Up to three unique recent decks, newest first (deck view). */
+    /** Up to three unique recent decks, newest first. */
     val recentDecks: List<RecentDeck> = emptyList(),
     /** Why [lastBattle] is missing although it was requested. */
     val lastBattleError: String? = null,
