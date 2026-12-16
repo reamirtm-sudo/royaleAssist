@@ -34,16 +34,15 @@ class RoyaleAssistApp : Application() {
     val cache by lazy { LookupCache(db.dao()).also { c -> c.onScreenKeysChanged = { screenCache.invalidate() } } }
     val screenCache by lazy { com.macle.royaleassist.cache.ScreenCache(db.dao()) }
     val lookup by lazy { LookupChain(http, settings, cache) }
-    /** New engine, kept separate until its event stream is wired into the overlay in Phase 4. */
-    val nextLookup by lazy {
-        OpponentLookupEngine(
-            RoyaleApiLookupDataSource(
-                http = http,
-                tokenProvider = { settings.currentToken() },
-                cache = cache,
-            ),
+    /** New data path and engine; the overlay consumes their progressive event stream. */
+    val nextLookupDataSource by lazy {
+        RoyaleApiLookupDataSource(
+            http = http,
+            tokenProvider = { settings.currentToken() },
+            cache = cache,
         )
     }
+    val nextLookup by lazy { OpponentLookupEngine(nextLookupDataSource) }
     val ocr by lazy { OcrEngine() }
     val tesseract by lazy { TesseractFallback(this) }
     val analyzer by lazy { Analyzer(ocr, tesseract, lookup) }
