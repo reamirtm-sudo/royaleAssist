@@ -151,10 +151,14 @@ class OverlayService : Service() {
             }
         }
         scope.launch {
-            // Re-run the lookup automatically after the user passed the RoyaleAPI check.
+            // Re-run the clean engine automatically after the user passed the RoyaleAPI check,
+            // whether the previous panel was a result or an explicit verification error.
             VerifyActivity.verified.drop(1).collect {
-                val s = panel.value
-                if (s is PanelState.Result) s.pick.name?.let { pickLine(it, s.lines) }
+                when (val s = panel.value) {
+                    is PanelState.Result -> s.pick.name?.let { pickLine(it, s.lines) }
+                    is PanelState.NotFound -> s.pick?.name?.let { pickLine(it, s.lines) }
+                    PanelState.Hidden -> Unit
+                }
             }
         }
         L.i("service: created")
@@ -529,7 +533,11 @@ class OverlayService : Service() {
     }
 
     private fun openVerifier() {
-        val q = (panel.value as? PanelState.Result)?.pick?.name?.text
+        val q = when (val s = panel.value) {
+            is PanelState.Result -> s.pick.name?.text
+            is PanelState.NotFound -> s.pick?.name?.text
+            PanelState.Hidden -> null
+        }
         startActivity(VerifyActivity.intent(this, q))
     }
 
