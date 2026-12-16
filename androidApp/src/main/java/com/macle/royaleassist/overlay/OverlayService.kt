@@ -586,7 +586,9 @@ class OverlayService : Service() {
             val frame = withContext(Dispatchers.Default) { bmp.toArgbImage() }
             val frameConvertMs = System.currentTimeMillis() - frameStarted
             val fallback = app.settings.fullScreenFallback.first()
+            val ocrStarted = System.currentTimeMillis()
             val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback) }
+            val ocrWallMs = System.currentTimeMillis() - ocrStarted
             val name = ocr.pick.name
             if (name == null) {
                 if (save) {
@@ -607,12 +609,12 @@ class OverlayService : Service() {
             val lookup = lookupWithCleanEngine(ocr, keepPinned)
             val fullTotal = System.currentTimeMillis() - t0
             val firstDeckTotal = if (lookup.result != null) {
-                tCapture + frameConvertMs + ocr.millis + lookup.timings.searchMs + lookup.timings.firstDeckMs
+                tCapture + frameConvertMs + ocrWallMs + lookup.timings.searchMs + lookup.timings.firstDeckMs
             } else null
             L.i(
                 "service: clean-engine scan " +
                     "firstDeck=${firstDeckTotal ?: "n/a"} ms, full=${fullTotal} ms " +
-                    "(capture=${tCapture}, frame=${frameConvertMs}, ocr=${ocr.millis}, " +
+                    "(capture=${tCapture}, frame=${frameConvertMs}, ocr=${ocrWallMs}, " +
                     "search=${lookup.timings.searchMs}, deck=${lookup.timings.firstDeckMs}, " +
                     "extra=${lookup.timings.extraDecksMs})"
             )
@@ -621,7 +623,8 @@ class OverlayService : Service() {
                 val timings = mapOf(
                     "capture" to tCapture,
                     "frameConvert" to frameConvertMs,
-                    "ocr" to ocr.millis,
+                    "ocr" to ocrWallMs,
+                    "ocrReported" to ocr.millis,
                     "search" to lookup.timings.searchMs,
                     "firstDeck" to lookup.timings.firstDeckMs,
                     "extraDecks" to lookup.timings.extraDecksMs,
