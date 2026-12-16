@@ -1,6 +1,7 @@
 package com.macle.royaleassist.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
@@ -62,10 +64,28 @@ fun QuickLookup(
         if (busy || name.isBlank()) return
         scope.launch {
             busy = true
-            val r = lookup.lookup(name.trim(), ScreenHint(clan = clan.trim().ifBlank { null }), origin = LookupOrigin.App)
-            result = r
-            busy = false
-            onResult(r)
+            try {
+                val r = lookup.lookup(name.trim(), ScreenHint(clan = clan.trim().ifBlank { null }), origin = LookupOrigin.App)
+                result = r
+                onResult(r)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun selectCandidate(tag: String) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                // A direct player tag is fetched only after the user selects the matching candidate.
+                val r = lookup.lookup("#$tag", ScreenHint(), origin = LookupOrigin.App)
+                result = r
+                onResult(r)
+            } finally {
+                busy = false
+            }
         }
     }
     LaunchedEffect(request) {
@@ -117,8 +137,35 @@ fun QuickLookup(
                     Text("Player not confirmed", style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
                     Text(r.error ?: "The best candidate did not match strongly enough. No deck is shown.", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
                     val candidates = (listOfNotNull(r.hit) + r.alternatives).distinctBy { it.tag }.take(4)
-                    candidates.forEach { candidate ->
-                        Text("${candidate.name}  #${candidate.tag}", style = MaterialTheme.typography.bodySmall, color = Royal.Parchment)
+                    if (candidates.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Choose the opponent's profile:", style = MaterialTheme.typography.labelLarge, color = Royal.Parchment)
+                        candidates.forEach { candidate ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 7.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Royal.Navy)
+                                    .clickable(enabled = !busy) { selectCandidate(candidate.tag) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(candidate.name, style = MaterialTheme.typography.bodyMedium, color = Royal.Elixir)
+                                    Text(
+                                        "#${candidate.tag}" + (candidate.clanName?.let { "  ·  $it" } ?: ""),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Royal.Mist,
+                                    )
+                                }
+                                Text(
+                                    if (busy) "Loading…" else "Select",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Royal.Gold,
+                                )
+                            }
+                        }
                     }
                 }
             }
