@@ -100,17 +100,28 @@ fun QuickLookup(
         }
         result?.let { r ->
             Spacer(Modifier.height(12.dp))
-            DeckCard(
-                r,
-                deckOnly = true,
-                decksToShow = prefs.decksToShow,
-                alpha = 1f,
-                onVerify = { navigator.openVerify(r.query) },
-                onOpenWeb = { navigator.openPlayerPage(it) },
-                onRefresh = { _ -> scope.launch { result = lookup.refresh(r, LookupOrigin.App) } },
-                onClose = { result = null },
-                alwaysPinned = true,
-            )
+            if (r.strongMatch && r.stats != null) {
+                DeckCard(
+                    r,
+                    deckOnly = true,
+                    decksToShow = prefs.decksToShow,
+                    alpha = 1f,
+                    onVerify = { navigator.openVerify(r.query) },
+                    onOpenWeb = { navigator.openPlayerPage(it) },
+                    onRefresh = { _ -> scope.launch { result = lookup.refresh(r, LookupOrigin.App) } },
+                    onClose = { result = null },
+                    alwaysPinned = true,
+                )
+            } else {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Royal.Night).padding(14.dp)) {
+                    Text("Player not confirmed", style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
+                    Text(r.error ?: "The best candidate did not match strongly enough. No deck is shown.", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+                    val candidates = (listOfNotNull(r.hit) + r.alternatives).distinctBy { it.tag }.take(4)
+                    candidates.forEach { candidate ->
+                        Text("${candidate.name}  #${candidate.tag}", style = MaterialTheme.typography.bodySmall, color = Royal.Parchment)
+                    }
+                }
+            }
         }
     }
 }
