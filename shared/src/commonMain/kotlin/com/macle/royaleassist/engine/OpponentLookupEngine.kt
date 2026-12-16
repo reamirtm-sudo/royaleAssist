@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import com.macle.royaleassist.util.nowMillis
 
 /**
  * Data boundary for the new engine. Implementations own HTTP, caching and parsing; this class owns
@@ -24,14 +25,14 @@ interface OpponentLookupDataSource {
 class OpponentLookupEngine(
     private val dataSource: OpponentLookupDataSource,
     private val ranker: CandidateRanker = CandidateRanker(),
-    private val clock: () -> Long = { 0L },
+    private val clock: () -> Long = ::nowMillis,
 ) {
     fun lookup(clues: OpponentClues): Flow<LookupEvent> = flow {
         val hypotheses = clues.names
             .filter { it.normalizedText.isNotBlank() }
             .sortedByDescending { it.confidence }
             .distinctBy { it.normalizedText.lowercase() }
-            .take(CandidateRanker.MAX_HYPOTHESES)
+            .take(MAX_SEARCH_HYPOTHESES)
 
         if (hypotheses.isEmpty()) {
             emit(LookupEvent.Failed(LookupProblem.NO_READABLE_NAME, "No readable opponent name was found."))
@@ -67,14 +68,20 @@ class OpponentLookupEngine(
                 return@flow
             }
             is CandidateResolution.NoMatch -> {
-                val problem = if (needsVerification) LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED else LookupProblem.PLAYER_NOT_FOUND
+                val networkFailed = !needsVerification && searches.isNotEmpty() &&
+                    searches.all { it.candidates.isEmpty() && it.errors.isNotEmpty() }
+                val problem = when {
+                    needsVerification -> LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED
+                    networkFailed -> LookupProblem.NETWORK_ERROR
+                    else -> LookupProblem.PLAYER_NOT_FOUND
+                }
                 emit(LookupEvent.PlayerNotFound(resolution.candidates, needsVerification))
-                emit(
-                    LookupEvent.Failed(
-                        problem,
-                        if (needsVerification) "RoyaleAPI requires browser verification." else "No sufficiently reliable player match was found."
-                    )
-                )
+                val message = when (problem) {
+                    LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED -> "RoyaleAPI requires browser verification."
+                    LookupProblem.NETWORK_ERROR -> "Player search failed: ${searches.flatMap { it.errors }.distinct().joinToString("; ")}"
+                    else -> "No sufficiently reliable player match was found."
+                }
+                emit(LookupEvent.Failed(problem, message))
                 emit(LookupEvent.TimingsUpdated(EngineTimings(searchMs = searchMs)))
                 return@flow
             }
@@ -100,6 +107,13 @@ class OpponentLookupEngine(
                         return@flow
                     }
                     is LatestDeckResult.Found -> {
+                        if (deck.battle.cards.size != 8 || deck.decks.none { it.cards.size == 8 }) {
+                            val message = "The battle history did not contain a complete 8-card deck."
+                            emit(LookupEvent.DeckUnavailable(player.hit.tag, message, false))
+                            emit(LookupEvent.Failed(LookupProblem.DECK_UNAVAILABLE, message))
+                            emit(LookupEvent.TimingsUpdated(EngineTimings(searchMs = searchMs, firstDeckMs = (clock() - deckStarted).coerceAtLeast(0))))
+                            return@flow
+                        }
                         val firstDeckMs = (clock() - deckStarted).coerceAtLeast(0)
                         emit(LookupEvent.DeckReady(player.hit.tag, deck.battle, deck.decks, final = false))
                         emit(LookupEvent.TimingsUpdated(EngineTimings(searchMs = searchMs, firstDeckMs = firstDeckMs)))
@@ -133,3 +147,6 @@ class OpponentLookupEngine(
         }
     }
 }
+
+
+private const val MAX_SEARCH_HYPOTHESES = 2
