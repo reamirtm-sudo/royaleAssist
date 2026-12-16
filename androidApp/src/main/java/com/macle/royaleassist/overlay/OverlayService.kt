@@ -146,7 +146,8 @@ class OverlayService : Service() {
             // Re-run only a known selection after the user passed the RoyaleAPI check.
             VerifyActivity.verified.drop(1).collect {
                 when (val current = panel.value) {
-                    is PanelState.Result -> current.pick.name?.let { pickLine(it, current.lines) }
+                    is PanelState.Result -> current.result?.hit?.let(::pickCandidate)
+                        ?: current.pick.name?.let { pickLine(it, current.lines) }
                     is PanelState.NotFound -> {
                         val onlyChoice = current.candidates.singleOrNull()
                         if (onlyChoice != null) pickCandidate(onlyChoice)
@@ -745,7 +746,11 @@ class OverlayService : Service() {
         cancelJob()
         val previous = panel.value
         val lines = previous.linesOrEmpty
-        val pick = (previous as? PanelState.NotFound)?.pick ?: NamePick(null, null)
+        val pick = when (previous) {
+            is PanelState.NotFound -> previous.pick
+            is PanelState.Result -> previous.pick
+            PanelState.Hidden -> null
+        } ?: NamePick(null, null)
         L.i("service: user selected candidate #${candidate.tag} (${candidate.name})")
         job = scope.launch {
             busy.value = true
