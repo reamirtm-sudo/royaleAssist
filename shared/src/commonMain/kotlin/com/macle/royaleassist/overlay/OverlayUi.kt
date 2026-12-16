@@ -150,6 +150,7 @@ sealed interface PanelState {
         val lines: List<OcrLine> = emptyList(),
         val pick: NamePick? = null,
         val candidates: List<PlayerHit> = emptyList(),
+        val needsVerification: Boolean = false,
     ) : PanelState
 
     val linesOrEmpty: List<OcrLine>
