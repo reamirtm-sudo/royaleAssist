@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Density
 import com.macle.royaleassist.lookup.PlayerStats
+import com.macle.royaleassist.lookup.PlayerHit
 import com.macle.royaleassist.ocr.NamePick
 import com.macle.royaleassist.ocr.OcrLine
 import com.macle.royaleassist.ocr.ScanRegion
@@ -144,7 +145,13 @@ sealed interface PanelState {
     data class Result(val lines: List<OcrLine>, val pick: NamePick, val result: LookupResult?) : PanelState
 
     /** Nothing usable: no name on screen, capture refused, error... */
-    data class NotFound(val message: String, val lines: List<OcrLine> = emptyList(), val pick: NamePick? = null) : PanelState
+    data class NotFound(
+        val message: String,
+        val lines: List<OcrLine> = emptyList(),
+        val pick: NamePick? = null,
+        val candidates: List<PlayerHit> = emptyList(),
+        val needsVerification: Boolean = false,
+    ) : PanelState
 
     val linesOrEmpty: List<OcrLine>
         get() = when (this) {
@@ -248,6 +255,7 @@ fun Panel(
     onClose: () -> Unit,
     onRetry: (() -> Unit)?,
     onPickLine: (OcrLine) -> Unit,
+    onChoosePlayer: (PlayerHit) -> Unit = {},
     onVerify: () -> Unit,
     alpha: Float = 0.95f,
     deckOnly: Boolean = false,
@@ -350,6 +358,29 @@ fun Panel(
                 is PanelState.NotFound -> {
                     state.pick?.name?.let { NameHeader(it.text, state.pick.clan?.text, null) }
                     Text(state.message, color = Royal.Danger, style = MaterialTheme.typography.bodyMedium)
+                    if (state.candidates.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Choose the correct player", color = Royal.Gold, style = MaterialTheme.typography.labelLarge)
+                        state.candidates.take(5).forEach { candidate ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Royal.Night.copy(alpha = 0.65f))
+                                    .clickable { onChoosePlayer(candidate) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(candidate.name, color = Royal.Elixir, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                Text(
+                                    listOfNotNull(candidate.clanName, "#${candidate.tag}").joinToString(" · "),
+                                    color = Royal.Mist,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
                 }
                 is PanelState.Result -> ResultContent(state, onVerify, deckOnly, pinned, decksToShow, deckIndex, onDeckStep)
             }

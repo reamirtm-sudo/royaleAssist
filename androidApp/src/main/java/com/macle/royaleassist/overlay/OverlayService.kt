@@ -27,6 +27,18 @@ import com.macle.royaleassist.L
 import com.macle.royaleassist.MainActivity
 import com.macle.royaleassist.R
 import com.macle.royaleassist.RoyaleAssistApp
+import com.macle.royaleassist.engine.EngineTimings
+import com.macle.royaleassist.engine.LookupEvent
+import com.macle.royaleassist.engine.LookupProblem
+import com.macle.royaleassist.engine.LookupStage
+import com.macle.royaleassist.engine.OcrHypothesisBuilder
+import com.macle.royaleassist.engine.ScoredPlayer
+import com.macle.royaleassist.lookup.LookupResult
+import com.macle.royaleassist.lookup.PlayerStats
+import com.macle.royaleassist.lookup.PlayerHit
+import com.macle.royaleassist.lookup.ScreenHint
+import com.macle.royaleassist.pipeline.OcrOutcome
+import kotlinx.coroutines.currentCoroutineContext
 import com.macle.royaleassist.capture.ConsentActivity
 import com.macle.royaleassist.capture.ScreenCapturer
 import com.macle.royaleassist.lookup.VerifyActivity
@@ -139,10 +151,14 @@ class OverlayService : Service() {
             }
         }
         scope.launch {
-            // Re-run the lookup automatically after the user passed the RoyaleAPI check.
+            // Re-run the clean engine automatically after the user passed the RoyaleAPI check,
+            // whether the previous panel was a result or an explicit verification error.
             VerifyActivity.verified.drop(1).collect {
-                val s = panel.value
-                if (s is PanelState.Result) s.pick.name?.let { pickLine(it, s.lines) }
+                when (val s = panel.value) {
+                    is PanelState.Result -> s.pick.name?.let { pickLine(it, s.lines) }
+                    is PanelState.NotFound -> s.pick?.name?.let { pickLine(it, s.lines) }
+                    PanelState.Hidden -> Unit
+                }
             }
         }
         L.i("service: created")
@@ -323,6 +339,7 @@ class OverlayService : Service() {
                     onClose = { cancelJob(); showPanel(PanelState.Hidden) },
                     onRetry = { onBubbleTap() },
                     onPickLine = { line -> pickLine(line, panel.value.linesOrEmpty) },
+                    onChoosePlayer = { candidate -> chooseCandidate(candidate) },
                     onVerify = { openVerifier() },
                     alpha = p.panelAlpha,
                     deckOnly = p.deckOnly,
@@ -516,12 +533,19 @@ class OverlayService : Service() {
     }
 
     private fun openVerifier() {
-        val q = (panel.value as? PanelState.Result)?.pick?.name?.text
+        val q = when (val s = panel.value) {
+            is PanelState.Result -> s.pick.name?.text
+            is PanelState.NotFound -> s.pick?.name?.text
+            PanelState.Hidden -> null
+        }
         startActivity(VerifyActivity.intent(this, q))
     }
 
     private fun onBubbleTap() {
-        if (job?.isActive == true) return
+        if (busy.value) return
+        // A previous lookup may still be fetching optional older decks after its first deck was
+        // shown. A new tap cancels that enrichment instead of blocking the next scan.
+        job?.cancel()
         if (app.ownScreensResumed > 0) {
             // Our own setup/history screen is in front: reading it would "find" players named
             // "Overlay" or "Permissions".
@@ -539,9 +563,15 @@ class OverlayService : Service() {
         job = scope.launch { runScan() }
     }
 
+    private data class CleanLookupRun(
+        val result: LookupResult?,
+        val timings: EngineTimings,
+    )
+
     private suspend fun runScan() {
         busy.value = true
         val keepPinned = pinned.value
+        val thisJob = currentCoroutineContext()[Job]
         try {
             val exclude = bubbleBox()
             val t0 = System.currentTimeMillis()
@@ -558,63 +588,214 @@ class OverlayService : Service() {
             val tCapture = System.currentTimeMillis() - t0
             val region = app.settings.currentScanRegion()
             val save = app.settings.saveScans.first()
+            // The old screenshot cache could preserve an incorrect OCR/player decision. The new
+            // engine starts from fresh OCR; validated query caching remains in the data source.
             lastScreenKeys = null
-            // Same screen as an earlier tap (same name/clan pixels)? Show that result at once.
-            val tHash0 = System.currentTimeMillis()
-            // The shared code works on plain ARGB pixels; one copy of the frame serves the hash, OCR and keys.
+
+            val frameStarted = System.currentTimeMillis()
             val frame = withContext(Dispatchers.Default) { bmp.toArgbImage() }
-            val hit = try {
-                withContext(Dispatchers.Default) { app.screenCache.find(frame) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                L.w("service: screen cache lookup failed: ${e.message}")
-                null
-            }
-            val tHash = System.currentTimeMillis() - tHash0
-            if (hit != null) {
-                showScreenHit(bmp, region, hit, tCapture, tHash, System.currentTimeMillis() - t0, save, keepPinned)
-                return
-            }
+            val frameConvertMs = System.currentTimeMillis() - frameStarted
             val fallback = app.settings.fullScreenFallback.first()
+            val ocrStarted = System.currentTimeMillis()
             val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback) }
+            val ocrWallMs = System.currentTimeMillis() - ocrStarted
             val name = ocr.pick.name
             if (name == null) {
-                if (save) app.recorder.record(bmp, region, ocr, null, mapOf("capture" to tCapture, "ocr" to ocr.millis), "no name found")
-                showPanel(PanelState.NotFound("No name in the scan region. Long-press the bubble to adjust it.", ocr.lines), pinRequested = keepPinned)
+                if (save) {
+                    app.recorder.record(
+                        bmp, region, ocr, null,
+                        mapOf("capture" to tCapture, "frameConvert" to frameConvertMs, "ocr" to ocr.millis),
+                        "no name found",
+                    )
+                }
+                showPanel(
+                    PanelState.NotFound("No readable opponent name. Long-press the bubble to adjust the scan region.", ocr.lines),
+                    pinRequested = keepPinned,
+                )
                 return
             }
-            val tLookup0 = System.currentTimeMillis()
-            val result = app.analyzer.lookupPick(ocr.pick)
-            val total = System.currentTimeMillis() - t0
-            L.i("service: scan done in $total ms (ocr ${ocr.millis} ms, ${ocr.mode}${if (ocr.expanded) ", region grown" else ""})")
-            // Remember this screen for an instant answer on the next tap.
-            val keys = if (result?.stats != null) withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) } else null
-            lastScreenKeys = keys
-            if (keys != null && result != null) app.appScope.launch { runCatching { app.screenCache.put(keys, result) }.onFailure { L.w("service: screen cache put failed: ${it.message}") } }
-            if (save) {
-                val timings = mapOf("capture" to tCapture, "screenHash" to tHash, "ocr" to ocr.millis, "lookup" to System.currentTimeMillis() - tLookup0, "total" to total)
-                val screen = mapOf(
-                    "hit" to "false",
-                    "stored" to (keys != null && result?.stats != null).toString(),
-                )
-                app.appScope.launch { app.recorder.record(bmp, region, ocr, result, timings, screenCache = screen) }
-            }
-            val found = result?.stats != null
-            showPanel(
-                if (found) PanelState.Result(ocr.lines, ocr.pick, result)
-                else PanelState.NotFound(result?.error ?: "Player not found", ocr.lines, ocr.pick),
-                pinRequested = keepPinned,
+
+            val lookupStarted = System.currentTimeMillis()
+            val lookup = lookupWithCleanEngine(ocr, keepPinned)
+            val fullTotal = System.currentTimeMillis() - t0
+            val firstDeckTotal = if (lookup.result != null) {
+                tCapture + frameConvertMs + ocrWallMs + lookup.timings.searchMs + lookup.timings.firstDeckMs
+            } else null
+            L.i(
+                "service: clean-engine scan " +
+                    "firstDeck=${firstDeckTotal ?: "n/a"} ms, full=${fullTotal} ms " +
+                    "(capture=${tCapture}, frame=${frameConvertMs}, ocr=${ocrWallMs}, " +
+                    "search=${lookup.timings.searchMs}, deck=${lookup.timings.firstDeckMs}, " +
+                    "extra=${lookup.timings.extraDecksMs})"
             )
+
+            if (save) {
+                val timings = mapOf(
+                    "capture" to tCapture,
+                    "frameConvert" to frameConvertMs,
+                    "ocr" to ocrWallMs,
+                    "ocrReported" to ocr.millis,
+                    "search" to lookup.timings.searchMs,
+                    "firstDeck" to lookup.timings.firstDeckMs,
+                    "extraDecks" to lookup.timings.extraDecksMs,
+                    "lookupWall" to (System.currentTimeMillis() - lookupStarted),
+                    "tapToFirstDeck" to (firstDeckTotal ?: fullTotal),
+                    "total" to fullTotal,
+                )
+                val metadata = mapOf("lookupEngine" to "clean-v1")
+                app.appScope.launch {
+                    app.recorder.record(bmp, region, ocr, lookup.result, timings, screenCache = metadata)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            L.e("service: scan failed", e)
+            L.e("service: clean-engine scan failed", e)
             showPanel(PanelState.NotFound("Scan failed: ${e.message}"))
         } finally {
-            setOverlaysVisible(true)
-            busy.value = false
+            // Do not let a cancelled old lookup change the spinner/visibility of a newer scan.
+            if (job === thisJob) {
+                setOverlaysVisible(true)
+                busy.value = false
+            }
         }
+    }
+
+    /** Runs the clean lookup flow and renders the first validated deck without waiting for enrichment. */
+    private suspend fun lookupWithCleanEngine(outcome: OcrOutcome, pinRequested: Boolean): CleanLookupRun {
+        val clues = OcrHypothesisBuilder.from(outcome)
+        var player: ScoredPlayer? = null
+        var latestResult: LookupResult? = null
+        var timings = EngineTimings()
+        var failureShown = false
+        var ambiguousSummary: String? = null
+        var ambiguousCandidates: List<PlayerHit> = emptyList()
+        var notFoundSummary: String? = null
+        val thisJob = currentCoroutineContext()[Job]
+
+        app.nextLookup.lookup(clues).collect { event ->
+            when (event) {
+                is LookupEvent.StageChanged -> {
+                    L.i("clean-engine: stage=${event.stage}")
+                }
+                is LookupEvent.PlayerFound -> {
+                    player = event.player
+                    L.i(
+                        "clean-engine: matched '${event.player.hit.name}' #${event.player.hit.tag} " +
+                            "name=${event.player.nameScore} clan=${event.player.clanScore} score=${event.player.totalScore}"
+                    )
+                }
+                is LookupEvent.CandidatesAmbiguous -> {
+                    ambiguousCandidates = event.candidates.map { it.hit }
+                    ambiguousSummary = event.candidates.take(4).joinToString("; ") { candidate ->
+                        "${candidate.hit.name} · ${candidate.hit.clanName ?: "No Clan"} · #${candidate.hit.tag}"
+                    }
+                }
+                is LookupEvent.PlayerNotFound -> {
+                    notFoundSummary = event.candidates.take(3).joinToString("; ") { candidate ->
+                        "${candidate.hit.name} · ${candidate.hit.clanName ?: "No Clan"} · #${candidate.hit.tag}"
+                    }.takeIf { it.isNotBlank() }
+                }
+                is LookupEvent.DeckReady -> {
+                    val selected = player ?: return@collect
+                    val hit = selected.hit
+                    val stats = PlayerStats(
+                        name = hit.name,
+                        tag = hit.tag,
+                        clanName = hit.clanName,
+                        clanTag = hit.clanTag,
+                        source = "RoyaleAPI player search",
+                    )
+                    val result = LookupResult(
+                        query = outcome.pick.name?.text ?: hit.name,
+                        clanQuery = clues.clan,
+                        hit = hit,
+                        strategy = "clean-engine parallel search",
+                        confidence = selected.totalScore,
+                        stats = stats,
+                        strongMatch = true,
+                        lastBattle = event.battle,
+                        recentDecks = event.decks,
+                        hint = ScreenHint(
+                            clan = clues.clan,
+                            noClan = clues.noClan,
+                            league = clues.league,
+                            trophies = clues.trophies,
+                        ),
+                        note = "Player matched using OCR name evidence and clan information.",
+                        fetchedAt = System.currentTimeMillis(),
+                        log = listOf(
+                            "Clean engine selected #${hit.tag}.",
+                            "Name score: ${selected.nameScore}.",
+                            "Clan score: ${selected.clanScore ?: "not available"}.",
+                        ),
+                    )
+                    latestResult = result
+                    if (!event.final) {
+                        showPanel(PanelState.Result(outcome.lines, outcome.pick, result), pinRequested = pinRequested)
+                        if (job === thisJob) busy.value = false
+                    } else {
+                        // Do not reopen a card the user closed or overwrite a different, newer scan.
+                        val visible = panel.value as? PanelState.Result
+                        if (visible?.result?.hit?.tag == event.tag) {
+                            showPanel(
+                                PanelState.Result(visible.lines, visible.pick, result),
+                                pinRequested = pinned.value || pinRequested,
+                            )
+                        }
+                    }
+                    L.i("clean-engine: first/updated deck payload has ${event.decks.size} decks (final=${event.final})")
+                }
+                is LookupEvent.DeckUnavailable -> {
+                    val identity = player?.hit?.name?.let { "Player '$it' was found, but the deck could not be loaded. " }.orEmpty()
+                    showPanel(
+                        PanelState.NotFound(
+                            message = identity + event.reason,
+                            lines = outcome.lines,
+                            pick = outcome.pick,
+                            needsVerification = event.needsVerification,
+                        ),
+                        pinRequested = pinRequested,
+                    )
+                    failureShown = true
+                    if (job === thisJob) busy.value = false
+                }
+                is LookupEvent.Failed -> {
+                    if (latestResult == null && !failureShown) {
+                        val details = when (event.problem) {
+                            LookupProblem.PLAYER_AMBIGUOUS -> ambiguousSummary?.let { "Possible players: $it. " }.orEmpty() +
+                                "The match is not certain. Adjust the scan region or choose the correct OCR line."
+                            LookupProblem.PLAYER_NOT_FOUND -> notFoundSummary?.let { "Closest candidates: $it. " }.orEmpty() +
+                                "No reliable player match was found."
+                            LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED -> event.message
+                            LookupProblem.NETWORK_ERROR -> event.message
+                            LookupProblem.NO_READABLE_NAME -> event.message
+                            LookupProblem.DECK_UNAVAILABLE -> event.message
+                        }
+                        showPanel(
+                            PanelState.NotFound(
+                                message = details,
+                                lines = outcome.lines,
+                                pick = outcome.pick,
+                                candidates = if (event.problem == LookupProblem.PLAYER_AMBIGUOUS) ambiguousCandidates else emptyList(),
+                                needsVerification = event.problem == LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED,
+                            ),
+                            pinRequested = pinRequested,
+                        )
+                        failureShown = true
+                        if (job === thisJob) busy.value = false
+                    }
+                }
+                is LookupEvent.TimingsUpdated -> {
+                    timings = event.timings
+                    L.i(
+                        "clean-engine: timings search=${timings.searchMs}ms firstDeck=${timings.firstDeckMs}ms " +
+                            "extraDecks=${timings.extraDecksMs}ms"
+                    )
+                }
+            }
+        }
+        return CleanLookupRun(latestResult, timings)
     }
 
     /** Shows the result stored for this screen: no OCR, no network. */
@@ -682,11 +863,103 @@ class OverlayService : Service() {
         job = scope.launch {
             busy.value = true
             try {
-                val r = cur.result?.let { app.lookup.refresh(it) } ?: app.lookup.refresh(tag)
-                rememberForLastScreen(r)
+                when (val deck = app.nextLookupDataSource.loadLatestDeck(tag)) {
+                    is com.macle.royaleassist.engine.LatestDeckResult.Found -> {
+                        val old = cur.result ?: return@launch
+                        val refreshed = old.copy(
+                            lastBattle = deck.battle,
+                            recentDecks = deck.decks,
+                            lastBattleError = null,
+                            cached = false,
+                            fetchedAt = System.currentTimeMillis(),
+                        )
+                        showPanel(PanelState.Result(cur.lines, cur.pick, refreshed), pinRequested = true)
+                    }
+                    is com.macle.royaleassist.engine.LatestDeckResult.Unavailable -> {
+                        showPanel(
+                            PanelState.NotFound(
+                                message = "Could not refresh the deck: ${deck.reason}",
+                                lines = cur.lines,
+                                pick = cur.pick,
+                                needsVerification = deck.needsVerification,
+                            ),
+                            pinRequested = true,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showPanel(PanelState.NotFound("Could not refresh the deck: ${e.message}", cur.lines, cur.pick), pinRequested = true)
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    /** User-confirmed candidate selection after the automatic matcher correctly abstains. */
+    private fun chooseCandidate(candidate: PlayerHit) {
+        val current = panel.value as? PanelState.NotFound ?: return
+        val pick = current.pick ?: return
+        cancelJob()
+        job = scope.launch {
+            busy.value = true
+            try {
+                when (val deck = app.nextLookupDataSource.loadLatestDeck(candidate.tag)) {
+                    is com.macle.royaleassist.engine.LatestDeckResult.Found -> {
+                        if (deck.battle.cards.size != 8 || deck.decks.none { it.cards.size == 8 }) {
+                            showPanel(
+                                PanelState.NotFound(
+                                    "The selected player was found, but RoyaleAPI did not return a complete 8-card deck.",
+                                    current.lines,
+                                    pick,
+                                ),
+                                pinRequested = true,
+                            )
+                            return@launch
+                        }
+                        val result = LookupResult(
+                            query = pick.name?.text ?: candidate.name,
+                            clanQuery = pick.clan?.text,
+                            hit = candidate,
+                            strategy = "user-selected candidate",
+                            confidence = 1.0,
+                            stats = PlayerStats(
+                                name = candidate.name,
+                                tag = candidate.tag,
+                                clanName = candidate.clanName,
+                                clanTag = candidate.clanTag,
+                                source = "RoyaleAPI player search",
+                            ),
+                            strongMatch = true,
+                            lastBattle = deck.battle,
+                            recentDecks = deck.decks,
+                            hint = pick.hint(),
+                            note = "Player selected manually from the candidate list.",
+                            fetchedAt = System.currentTimeMillis(),
+                            log = listOf("User explicitly selected player #${candidate.tag}."),
+                        )
+                        showPanel(PanelState.Result(current.lines, pick, result), pinRequested = true)
+                    }
+                    is com.macle.royaleassist.engine.LatestDeckResult.Unavailable -> {
+                        showPanel(
+                            PanelState.NotFound(
+                                "Could not load the selected player's deck: ${deck.reason}",
+                                current.lines,
+                                pick,
+                                candidates = listOf(candidate),
+                                needsVerification = deck.needsVerification,
+                            ),
+                            pinRequested = true,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                L.e("service: selected player deck load failed", e)
                 showPanel(
-                    if (r.stats != null) PanelState.Result(cur.lines, cur.pick, r)
-                    else PanelState.NotFound(r.error ?: "Refresh failed", cur.lines, cur.pick),
+                    PanelState.NotFound("Could not load the selected player's deck: ${e.message}", current.lines, pick, listOf(candidate)),
                     pinRequested = true,
                 )
             } finally {
@@ -699,19 +972,19 @@ class OverlayService : Service() {
         cancelJob()
         val pick = NamePicker.pickWithName(line, lines)
         L.i("service: user picked '${line.text}' (clan '${pick.clan?.text}')")
+        val manual = OcrOutcome(
+            lines = lines,
+            pick = pick,
+            tesseractUsed = false,
+            millis = 0,
+            mode = "manual",
+        )
         job = scope.launch {
             busy.value = true
             try {
-                val result = app.analyzer.lookupPick(pick)
-                // The user chose this line by hand: that is a confirmed answer for the screen.
-                result?.let { rememberForLastScreen(it.copy(strongMatch = true)) }
-                showPanel(
-                    if (result?.stats != null) PanelState.Result(lines, pick, result)
-                    else PanelState.NotFound(result?.error ?: "Player not found", lines, pick),
-                    pinRequested = true,
-                )
+                lookupWithCleanEngine(manual, pinRequested = true)
             } finally {
-                busy.value = false
+                if (job === currentCoroutineContext()[Job]) busy.value = false
             }
         }
     }

@@ -12,6 +12,7 @@ import com.macle.royaleassist.util.ConcurrentMap
 import com.macle.royaleassist.util.nowMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
@@ -81,12 +82,14 @@ class LookupChain(
 
     private class Strategy(val id: String, val web: Boolean, val run: suspend (Ctx) -> List<PlayerHit>)
 
+    private data class StrategyAttempt(val hits: List<PlayerHit>, val failure: Exception? = null)
+
     private val strategies = listOf(
         Strategy("L1 RoyaleAPI exact search", web = true) { ctx ->
-            searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = true))
+            searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = true), logCacheHit = false)
         },
         Strategy("L2 RoyaleAPI fuzzy search", web = true) { ctx ->
-            val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = false))
+            val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = false), logCacheHit = false)
             if (rows.size < SEARCH_CAP) {
                 rows
             } else {
@@ -207,10 +210,10 @@ class LookupChain(
     )
 
     /** Search page rows, from the cache when fresh. */
-    private suspend fun searchRows(ctx: Ctx, url: String): List<PlayerHit> {
+    private suspend fun searchRows(ctx: Ctx, url: String, logCacheHit: Boolean = true): List<PlayerHit> {
         if (cache != null && !ctx.bypassCache) {
             cache.search(url, ctx.ttl, clock())?.let {
-                ctx.log("  cached search ${url.substringAfter("?")}: ${it.size} rows")
+                if (logCacheHit) ctx.log("  cached search ${url.substringAfter("?")}: ${it.size} rows")
                 return it
             }
         }
@@ -266,21 +269,48 @@ class LookupChain(
             return finish(ctx, Scored(PlayerHit(cleanName, tagNoHash(cleanName)), 1.0, 0.0, 1.0), "direct tag", emptyList(), strong = true)
         }
 
+        // The exact and fuzzy searches are independent network requests. Run them together,
+        // then process their results in the original order so candidate ranking stays deterministic.
+        val initialStarted = clock()
+        val initialAttempts = coroutineScope {
+            strategies.take(2).map { strategy ->
+                async {
+                    try {
+                        StrategyAttempt(strategy.run(ctx))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        StrategyAttempt(emptyList(), e)
+                    }
+                }
+            }.awaitAll()
+        }
+        ctx.log("exact + fuzzy searches completed in ${clock() - initialStarted} ms")
+
         var bestFrom: String? = null
-        for (s in strategies) {
-            if (s.web && ctx.cloudflareBlocked) continue
-            val hits = try {
-                s.run(ctx)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: CloudflareBlockedException) {
+        for ((index, s) in strategies.withIndex()) {
+            // Both initial attempts have already started, so keep the successful result from the
+            // other search even when one endpoint returned a Cloudflare challenge.
+            if (index >= initialAttempts.size && s.web && ctx.cloudflareBlocked) continue
+            val attempt = if (index < initialAttempts.size) {
+                initialAttempts[index]
+            } else {
+                try {
+                    StrategyAttempt(s.run(ctx))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    StrategyAttempt(emptyList(), e)
+                }
+            }
+            val failure = attempt.failure
+            if (failure is CloudflareBlockedException) {
                 ctx.cloudflareBlocked = true
                 ctx.log("${s.id}: blocked by Cloudflare (open the verifier once)")
-                emptyList()
-            } catch (e: Exception) {
-                ctx.log("${s.id}: failed: ${e.message}")
-                emptyList()
+            } else if (failure != null) {
+                ctx.log("${s.id}: failed: ${failure.message}")
             }
+            val hits = if (failure == null) attempt.hits else emptyList()
             if (hits.isEmpty()) { ctx.log("${s.id}: no candidates"); continue }
             val scored = hits.map { ctx.sc(it) }
             val prevBest = ctx.candidates.values.maxByOrNull { it.score }
@@ -616,25 +646,40 @@ class LookupChain(
             }
         }
         return try {
-            val battles = BattleLog.parseRoyaleApiBattles(http.getHtml(RoyaleApiWeb.battlesUrl(tag)), tag)
-            if (battles.isEmpty()) {
-                ctx.log("battle: no battles on royaleapi.com")
-                return Result.failure(IllegalStateException("No recent battles found"))
-            }
-            var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
-            if (decks.size < MAX_DECKS) {
-                try {
-                    val tab = BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag)))
+            // Start the optional Decks-tab request while the battle log is loading. If the battle
+            // log already contains enough unique decks, cancel the extra request and don't wait for it.
+            coroutineScope {
+                val tabTask = async {
+                    try {
+                        Result.success(BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag))))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure<List<BattleLog.TabDeck>>(e)
+                    }
+                }
+                val battles = BattleLog.parseRoyaleApiBattles(http.getHtml(RoyaleApiWeb.battlesUrl(tag)), tag)
+                if (battles.isEmpty()) {
+                    tabTask.cancel()
+                    ctx.log("battle: no battles on royaleapi.com")
+                    return@coroutineScope Result.failure(IllegalStateException("No recent battles found"))
+                }
+                var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                if (decks.size < MAX_DECKS) {
+                    val tabResult = tabTask.await()
+                    val tab = tabResult.getOrElse { error ->
+                        if (error is CloudflareBlockedException) ctx.cloudflareBlocked = true
+                        ctx.log("battle: decks tab failed: ${error.message}")
+                        emptyList()
+                    }
                     decks = BattleLog.uniqueDecks(battles, MAX_DECKS, tab)
                     ctx.log("battle: decks tab added ${tab.size} decks")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ctx.log("battle: decks tab failed: ${e.message}")
+                } else {
+                    tabTask.cancel()
                 }
+                ctx.log("battle: royaleapi.com battles ok (${battles.size} battles, ${decks.size} unique decks, newest ${battles.first().mode})")
+                Result.success(DeckInfo(battles.first(), decks))
             }
-            ctx.log("battle: royaleapi.com battles ok (${battles.size} battles, ${decks.size} unique decks, newest ${battles.first().mode})")
-            Result.success(DeckInfo(battles.first(), decks))
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudflareBlockedException) {
