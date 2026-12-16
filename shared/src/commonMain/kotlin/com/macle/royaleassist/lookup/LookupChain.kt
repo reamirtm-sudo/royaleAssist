@@ -77,7 +77,7 @@ class LookupChain(
         fun sc(h: PlayerHit, n: String = name) = score(h, n, clan, noClan)
         /** Another candidate also has a matching name (then only an exact clan decides). */
         fun nameUnique(x: Scored) = candidates.values.none { it.hit.tag != x.hit.tag && it.nameSim >= STRONG_NAME_SIM }
-        fun strong(x: Scored) = isStrong(x, clan, noClan, nameUnique(x))
+        fun strong(x: Scored) = isStrong(x, clan, noClan, nameUnique(x), hint.nameConfidence)
         fun log(msg: String) { L.i("lookup: $msg"); log += msg }
     }
 
@@ -822,6 +822,8 @@ class LookupChain(
         const val STRONG_NAME_ONLY_SIM = 0.92
         const val STRONG_CLAN_SIM = 0.75
         const val STRONG_EXACT_CLAN = 0.95
+        /** Below this OCR confidence, ask the user to confirm the detected text before showing decks. */
+        const val MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH = 0.45f
         /** Short (<= 4 characters) or emoji-decorated names: the name search is hopeless, check many clans. */
         const val MAX_CLAN_PAGES_WIDE = 20
         const val CLAN_PAGE_CONCURRENCY = 4
@@ -928,11 +930,23 @@ class LookupChain(
             return base.copy(clanSim = cs, score = base.nameSim * 0.6 + cs * 0.4)
         }
 
-        fun isStrong(s: Scored, clan: String?, noClan: Boolean, nameUnique: Boolean = false): Boolean = when {
-            noClan && clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM && s.clanSim >= 1.0
-            clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM
-            // A known clan must match exactly unless no other candidate has this name.
-            else -> s.nameSim >= STRONG_NAME_SIM && (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM)
+        fun isStrong(
+            s: Scored,
+            clan: String?,
+            noClan: Boolean,
+            nameUnique: Boolean = false,
+            ocrConfidence: Float? = null,
+        ): Boolean {
+            val identityMatches = when {
+                noClan && clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM && s.clanSim >= 1.0
+                clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM
+                // A known clan must match exactly unless no other candidate has this name.
+                else -> s.nameSim >= STRONG_NAME_SIM &&
+                    (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM)
+            }
+            // Weak OCR must not silently turn a plausible spelling into a confirmed identity.
+            // A user-selected text line and typed lookups have null confidence and keep the normal path.
+            return identityMatches && (ocrConfidence == null || ocrConfidence >= MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH)
         }
 
         fun score(hit: PlayerHit, name: String, clan: String?): Scored {
