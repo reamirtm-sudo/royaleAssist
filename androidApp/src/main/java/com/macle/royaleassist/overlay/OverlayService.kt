@@ -712,8 +712,13 @@ class OverlayService : Service() {
                 val r = cur.result?.let { app.lookup.refresh(it) } ?: app.lookup.refresh(tag)
                 rememberForLastScreen(r)
                 showPanel(
-                    if (r.stats != null) PanelState.Result(cur.lines, cur.pick, r)
-                    else PanelState.NotFound(r.error ?: "Refresh failed", cur.lines, cur.pick),
+                    if (r.stats != null && r.strongMatch) PanelState.Result(cur.lines, cur.pick, r)
+                    else PanelState.NotFound(
+                        r.error ?: "Refresh failed",
+                        cur.lines,
+                        cur.pick,
+                        needsVerification = r.needsVerification,
+                    ),
                     pinRequested = true,
                 )
             } finally {
@@ -760,12 +765,18 @@ class OverlayService : Service() {
                 // A manual OCR correction is not player verification; cache only a strong identity.
                 result?.let(::rememberForLastScreen)
                 val found = result?.stats != null && result.strongMatch
+                val possible = result
+                    ?.takeIf { it.stats == null && !it.strongMatch }
+                    ?.let { (listOfNotNull(it.hit) + it.alternatives).distinctBy { hit -> hit.tag }.take(4) }
+                    .orEmpty()
                 showPanel(
                     if (found) PanelState.Result(lines, pick, result)
                     else PanelState.NotFound(
                         result?.error ?: "Could not confidently identify this player. Check the clan and scan again.",
                         lines,
                         pick,
+                        possible,
+                        result?.needsVerification == true,
                     ),
                     pinRequested = true,
                 )
