@@ -184,6 +184,7 @@ fun SetupScreen(
         if (page == "Home") {
             if (capture != null) CaptureSection(capture, prefs.decksToShow, navigator)
             topContent?.invoke()
+            if (overlay != null) QuickLookup(lookup, settings, navigator)
             if (overlay != null) SectionCard("Permissions") {
             Step(
                 done = canOverlay,
