@@ -70,6 +70,7 @@ import androidx.compose.foundation.layout.FlowRow
 import com.macle.royaleassist.lookup.LastBattle
 import com.macle.royaleassist.lookup.DeckCard
 import com.macle.royaleassist.lookup.LookupResult
+import com.macle.royaleassist.lookup.PlayerHit
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.CompositionLocalProvider
@@ -144,7 +145,12 @@ sealed interface PanelState {
     data class Result(val lines: List<OcrLine>, val pick: NamePick, val result: LookupResult?) : PanelState
 
     /** Nothing usable: no name on screen, capture refused, error... */
-    data class NotFound(val message: String, val lines: List<OcrLine> = emptyList(), val pick: NamePick? = null) : PanelState
+    data class NotFound(
+        val message: String,
+        val lines: List<OcrLine> = emptyList(),
+        val pick: NamePick? = null,
+        val candidates: List<PlayerHit> = emptyList(),
+    ) : PanelState
 
     val linesOrEmpty: List<OcrLine>
         get() = when (this) {
@@ -249,6 +255,7 @@ fun Panel(
     onRetry: (() -> Unit)?,
     onPickLine: (OcrLine) -> Unit,
     onVerify: () -> Unit,
+    onPickCandidate: ((PlayerHit) -> Unit)? = null,
     alpha: Float = 0.95f,
     deckOnly: Boolean = false,
     onRefresh: ((String) -> Unit)? = null,
@@ -350,6 +357,18 @@ fun Panel(
                 is PanelState.NotFound -> {
                     state.pick?.name?.let { NameHeader(it.text, state.pick.clan?.text, null) }
                     Text(state.message, color = Royal.Danger, style = MaterialTheme.typography.bodyMedium)
+                    if (pinned && state.candidates.isNotEmpty() && onPickCandidate != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Choose the correct player to load their decks:", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            state.candidates.take(4).forEach { candidate ->
+                                PillButton(
+                                    "${candidate.name} · #${candidate.tag}",
+                                    primary = false,
+                                ) { onPickCandidate(candidate) }
+                            }
+                        }
+                    }
                 }
                 is PanelState.Result -> ResultContent(state, onVerify, deckOnly, pinned, decksToShow, deckIndex, onDeckStep)
             }
