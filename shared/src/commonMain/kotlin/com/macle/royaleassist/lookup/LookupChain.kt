@@ -451,6 +451,36 @@ class LookupChain(
      * else the royaleapi.com battles page; at most [RECENCY_CONCURRENCY] requests at a time. The
      * parsed battles are kept in [Ctx.battles] so the chosen player's decks need no second fetch.
      */
+    /**
+     * The official battle log can contain only one unique deck across recent entries. When fewer
+     * than MAX_DECKS are available, supplement them from RoyaleAPI's Decks tab. A failed
+     * supplement never discards decks already found in the battle log.
+     */
+    private suspend fun supplementFromDecksTab(
+        ctx: Ctx,
+        tag: String,
+        battles: List<LastBattle>,
+        current: List<com.macle.royaleassist.lookup.RecentDeck>,
+    ): List<com.macle.royaleassist.lookup.RecentDeck> {
+        if (battles.isEmpty() || current.size >= MAX_DECKS) return current
+        val tab = try {
+            BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudflareBlockedException) {
+            ctx.cloudflareBlocked = true
+            ctx.log("battle: deck supplement needs RoyaleAPI verification")
+            emptyList()
+        } catch (e: Exception) {
+            ctx.log("battle: deck supplement failed: ${e.message}")
+            emptyList()
+        }
+        if (tab.isEmpty()) return current
+        val merged = BattleLog.uniqueDecks(battles, MAX_DECKS, tab)
+        ctx.log("battle: deck tab supplemented ${(merged.size - current.size).coerceAtLeast(0)} decks")
+        return merged
+    }
+
     private suspend fun lastBattleTimes(ctx: Ctx, cands: List<Scored>): Map<String, Long?> {
         if (ctx.token == null && ctx.cloudflareBlocked) return emptyMap()
         val gate = Semaphore(RECENCY_CONCURRENCY)
@@ -641,16 +671,8 @@ class LookupChain(
      */
     private suspend fun fetchDecks(ctx: Ctx, tag: String): Result<DeckInfo> {
         ctx.battles[tag]?.takeIf { it.isNotEmpty() }?.let { battles ->
-            var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
-            if (decks.size < MAX_DECKS && battles.first().source.startsWith("royaleapi")) {
-                try {
-                    decks = BattleLog.uniqueDecks(battles, MAX_DECKS, BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag))))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ctx.log("battle: decks tab failed: ${e.message}")
-                }
-            }
+            val fromBattles = BattleLog.uniqueDecks(battles, MAX_DECKS)
+            val decks = supplementFromDecksTab(ctx, tag, battles, fromBattles)
             ctx.log("battle: reused the ${battles.size} battles read for the recency check (${decks.size} unique decks)")
             return Result.success(DeckInfo(battles.first(), decks))
         }
@@ -658,7 +680,8 @@ class LookupChain(
             try {
                 val battles = BattleLog.fromApiAll(api.battleLog(tag, token), tag)
                 if (battles.isNotEmpty()) {
-                    val decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                    val fromBattles = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                    val decks = supplementFromDecksTab(ctx, tag, battles, fromBattles)
                     ctx.log("battle: official API ok (${battles.size} battles, ${decks.size} unique decks)")
                     return Result.success(DeckInfo(battles.first(), decks))
                 }
@@ -755,10 +778,7 @@ class LookupChain(
          * started in the app ([LookupOrigin.App]), which shows them on a pinned card; for the overlay
          * only with the "Show only recent decks" setting ([deckOnlySetting]).
          */
-        fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = when (origin) {
-            LookupOrigin.App -> true
-            LookupOrigin.Overlay -> deckOnlySetting
-        }
+        fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = true
 
         const val MAX_DECKS = 3
         /** Candidates within this score of the best are treated as tied. */
