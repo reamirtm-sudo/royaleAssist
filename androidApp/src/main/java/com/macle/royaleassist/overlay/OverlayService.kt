@@ -749,7 +749,12 @@ class OverlayService : Service() {
                 is LookupEvent.DeckUnavailable -> {
                     val identity = player?.hit?.name?.let { "Player '$it' was found, but the deck could not be loaded. " }.orEmpty()
                     showPanel(
-                        PanelState.NotFound(identity + event.reason, outcome.lines, outcome.pick),
+                        PanelState.NotFound(
+                            message = identity + event.reason,
+                            lines = outcome.lines,
+                            pick = outcome.pick,
+                            needsVerification = event.needsVerification,
+                        ),
                         pinRequested = pinRequested,
                     )
                     failureShown = true
@@ -773,6 +778,7 @@ class OverlayService : Service() {
                                 lines = outcome.lines,
                                 pick = outcome.pick,
                                 candidates = if (event.problem == LookupProblem.PLAYER_AMBIGUOUS) ambiguousCandidates else emptyList(),
+                                needsVerification = event.problem == LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED,
                             ),
                             pinRequested = pinRequested,
                         )
@@ -871,7 +877,12 @@ class OverlayService : Service() {
                     }
                     is com.macle.royaleassist.engine.LatestDeckResult.Unavailable -> {
                         showPanel(
-                            PanelState.NotFound("Could not refresh the deck: ${deck.reason}", cur.lines, cur.pick),
+                            PanelState.NotFound(
+                                message = "Could not refresh the deck: ${deck.reason}",
+                                lines = cur.lines,
+                                pick = cur.pick,
+                                needsVerification = deck.needsVerification,
+                            ),
                             pinRequested = true,
                         )
                     }
@@ -937,6 +948,7 @@ class OverlayService : Service() {
                                 current.lines,
                                 pick,
                                 candidates = listOf(candidate),
+                                needsVerification = deck.needsVerification,
                             ),
                             pinRequested = true,
                         )
