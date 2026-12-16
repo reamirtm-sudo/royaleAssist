@@ -1,0 +1,26 @@
+package com.macle.royaleassist
+
+import com.macle.royaleassist.lookup.LookupChain
+import com.macle.royaleassist.lookup.PlayerHit
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class LookupConfidenceTest {
+    @Test
+    fun nameOnlyMatchRequiresNearExactSimilarity() {
+        val player = PlayerHit("Macle", "ABC123")
+        val borderline = LookupChain.Scored(player, 0.90, 0.0, 0.90)
+        val confirmed = LookupChain.Scored(player, 0.94, 0.0, 0.94)
+
+        assertFalse(LookupChain.isStrong(borderline, clan = null, noClan = false))
+        assertTrue(LookupChain.isStrong(confirmed, clan = null, noClan = false))
+    }
+
+    @Test
+    fun clanEvidenceKeepsExistingThreshold() {
+        val player = PlayerHit("Macle", "ABC123", "Kings & Queens")
+        val match = LookupChain.Scored(player, 0.88, 0.98, 0.92)
+        assertTrue(LookupChain.isStrong(match, clan = "Kings & Queens", noClan = false))
+    }
+}
