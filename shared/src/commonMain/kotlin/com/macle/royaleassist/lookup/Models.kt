@@ -49,6 +49,8 @@ data class ScreenHint(
     val trophies: Int? = null,
     /** The name probably has emoji/symbols OCR did not read (text starts far right of the clan). */
     val decorated: Boolean = false,
+    /** OCR confidence for the selected name; null for a typed query or a manual line selection. */
+    val nameConfidence: Float? = null,
 ) {
     fun describe() = listOfNotNull(
         clan?.let { "clan '$it'" } ?: if (noClan) "no clan" else "clan unknown",
