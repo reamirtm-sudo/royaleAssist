@@ -1,30 +1,43 @@
 package com.macle.royaleassist.ocr
 
 /**
- * Conservative routing for the Android OCR fast path.
+ * Conservative routing for Android OCR.
  *
- * A Latin-only pass is accepted only when it has both a warm, readable player-name candidate
- * and a readable Latin clan line. Any ambiguity falls back to all script recognizers.
+ * A clean warm Latin name plus a readable Latin clan (or an explicit Latin "No Clan" marker)
+ * is enough to skip the secondary script models. Ambiguous/missing clan text still falls back.
  */
 object OcrRouting {
     const val MIN_NAME_CONFIDENCE = 0.50f
     const val MIN_CLAN_CONFIDENCE = 0.45f
+    const val MIN_NO_CLAN_CONFIDENCE = 0.40f
     const val MIN_LETTERS = 3
     const val MIN_SCRIPT_FIT = 0.95
 
     fun canUseLatinFastPath(lines: List<OcrLine>): Boolean {
         val pick = NamePicker.pick(lines)
         val name = pick.name ?: return false
-        val clan = pick.clan ?: return false
-
-        return name.source == "latin" &&
+        val nameIsClear = name.source == "latin" &&
             name.warmth >= NamePicker.WARM &&
             name.confidence >= MIN_NAME_CONFIDENCE &&
             Scripts.letterCount(name.text) >= MIN_LETTERS &&
-            Scripts.fitFraction(name.text, name.source) >= MIN_SCRIPT_FIT &&
-            clan.source == "latin" &&
-            clan.confidence >= MIN_CLAN_CONFIDENCE &&
-            Scripts.letterCount(clan.text) >= MIN_LETTERS &&
-            Scripts.fitFraction(clan.text, clan.source) >= MIN_SCRIPT_FIT
+            Scripts.fitFraction(name.text, name.source) >= MIN_SCRIPT_FIT
+        if (!nameIsClear) return false
+
+        val clan = pick.clan
+        if (clan != null) {
+            return clan.source == "latin" &&
+                clan.confidence >= MIN_CLAN_CONFIDENCE &&
+                Scripts.letterCount(clan.text) >= MIN_LETTERS &&
+                Scripts.fitFraction(clan.text, clan.source) >= MIN_SCRIPT_FIT
+        }
+
+        if (!pick.noClan) return false
+        val placeholder = lines
+            .filter { ClanText.isNoClanPlaceholder(it.text) && it.box.top >= name.box.centerY }
+            .maxByOrNull { it.confidence }
+            ?: return false
+        return placeholder.source == "latin" &&
+            placeholder.confidence >= MIN_NO_CLAN_CONFIDENCE &&
+            Scripts.fitFraction(placeholder.text, placeholder.source) >= MIN_SCRIPT_FIT
     }
 }
