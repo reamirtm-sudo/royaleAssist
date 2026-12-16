@@ -142,10 +142,19 @@ class OverlayService : Service() {
             }
         }
         scope.launch {
-            // Re-run the lookup automatically after the user passed the RoyaleAPI check.
+            // Re-run only a known selection after the user passed the RoyaleAPI check.
             VerifyActivity.verified.drop(1).collect {
-                val s = panel.value
-                if (s is PanelState.Result) s.pick.name?.let { pickLine(it, s.lines) }
+                when (val current = panel.value) {
+                    is PanelState.Result -> current.pick.name?.let { pickLine(it, current.lines) }
+                    is PanelState.NotFound -> {
+                        val onlyChoice = current.candidates.singleOrNull()
+                        if (onlyChoice != null) pickCandidate(onlyChoice)
+                        else if (current.candidates.isEmpty()) {
+                            current.pick?.name?.let { pickLine(it, current.lines) }
+                        }
+                    }
+                    PanelState.Hidden -> Unit
+                }
             }
         }
         L.i("service: created")
