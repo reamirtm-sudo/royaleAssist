@@ -286,11 +286,11 @@ class LookupChain(
                 }
             }.awaitAll()
         }
-        ctx.log("exact + fuzzy searches completed in ${clock() - initialStarted} ms")
+        ctx.log("exact + fuzzy + symbol-normalized searches completed in ${clock() - initialStarted} ms")
 
         var bestFrom: String? = null
         for ((index, strategy) in strategies.withIndex()) {
-            // The first two independent name searches have already completed in parallel.
+            // The first three independent name searches have already completed in parallel.
             // If OCR confidence is weak, return the candidates from those searches for manual
             // confirmation rather than spending seconds on increasingly broad guesses.
             if (index == initialAttempts.size &&
@@ -804,9 +804,8 @@ class LookupChain(
 
     companion object {
         /**
-         * Whether a lookup fetches the battle log for the recent decks: always for a lookup the user
-         * started in the app ([LookupOrigin.App]), which shows them on a pinned card; for the overlay
-         * only with the "Show only recent decks" setting ([deckOnlySetting]).
+         * Deck retrieval is independent of presentation. Both compact-deck and stats layouts
+         * need the same player data so switching the display setting never suppresses a lookup.
          */
         fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = true
 
