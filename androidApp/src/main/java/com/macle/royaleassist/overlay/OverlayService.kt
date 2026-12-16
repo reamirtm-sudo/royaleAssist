@@ -31,6 +31,9 @@ import com.macle.royaleassist.capture.ConsentActivity
 import com.macle.royaleassist.capture.ScreenCapturer
 import com.macle.royaleassist.lookup.VerifyActivity
 import com.macle.royaleassist.lookup.RoyaleApiHealth
+import com.macle.royaleassist.lookup.PlayerHit
+import com.macle.royaleassist.lookup.ScreenHint
+import com.macle.royaleassist.lookup.LookupOrigin
 import com.macle.royaleassist.lookup.RoyaleApiWeb
 import android.net.Uri
 import com.macle.royaleassist.ocr.Box
@@ -324,6 +327,7 @@ class OverlayService : Service() {
                     onRetry = { onBubbleTap() },
                     onPickLine = { line -> pickLine(line, panel.value.linesOrEmpty) },
                     onVerify = { openVerifier() },
+                    onPickCandidate = { candidate -> pickCandidate(candidate) },
                     alpha = p.panelAlpha,
                     deckOnly = p.deckOnly,
                     decksToShow = p.decksToShow,
@@ -603,16 +607,17 @@ class OverlayService : Service() {
                 app.appScope.launch { app.recorder.record(bmp, region, ocr, result, timings, screenCache = screen) }
             }
             val found = result?.stats != null && result.strongMatch
+            val possible = result
+                ?.takeIf { !it.strongMatch && it.stats == null }
+                ?.let { (listOfNotNull(it.hit) + it.alternatives).distinctBy { hit -> hit.tag }.take(4) }
+                .orEmpty()
             val failureMessage = result?.let { r ->
-                if (r.stats != null && !r.strongMatch) {
-                    val possible = (listOfNotNull(r.hit) + r.alternatives).distinctBy { it.tag }.take(3)
-                    val names = possible.joinToString { "${it.name} #${it.tag}" }
-                    "Possible match not confirmed${if (names.isBlank()) "" else ": $names"}. No deck shown. Check the detected name and clan, then scan again."
-                } else r.error
+                if (possible.isNotEmpty()) "Player identity is not confirmed. Select the opponent from the possible matches, or correct the detected name below."
+                else r.error
             } ?: "Player not found"
             showPanel(
                 if (found) PanelState.Result(ocr.lines, ocr.pick, result)
-                else PanelState.NotFound(failureMessage, ocr.lines, ocr.pick),
+                else PanelState.NotFound(failureMessage, ocr.lines, ocr.pick, possible),
                 pinRequested = keepPinned,
             )
         } catch (e: CancellationException) {
@@ -696,6 +701,32 @@ class OverlayService : Service() {
                 showPanel(
                     if (r.stats != null) PanelState.Result(cur.lines, cur.pick, r)
                     else PanelState.NotFound(r.error ?: "Refresh failed", cur.lines, cur.pick),
+                    pinRequested = true,
+                )
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun pickCandidate(candidate: PlayerHit) {
+        cancelJob()
+        val previous = panel.value
+        val lines = previous.linesOrEmpty
+        val pick = (previous as? PanelState.NotFound)?.pick ?: NamePick(null, null)
+        L.i("service: user selected candidate #${candidate.tag} (${candidate.name})")
+        job = scope.launch {
+            busy.value = true
+            try {
+                val result = app.lookup.lookup("#${candidate.tag}", ScreenHint(), origin = LookupOrigin.Overlay)
+                result.takeIf { it.stats != null && it.strongMatch }?.let(::rememberForLastScreen)
+                showPanel(
+                    if (result.stats != null && result.strongMatch) PanelState.Result(lines, pick, result)
+                    else PanelState.NotFound(
+                        result.error ?: "Could not load this player's profile. Try again or verify RoyaleAPI.",
+                        lines,
+                        pick,
+                    ),
                     pinRequested = true,
                 )
             } finally {
