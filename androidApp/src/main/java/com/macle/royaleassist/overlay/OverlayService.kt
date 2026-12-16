@@ -559,6 +559,7 @@ class OverlayService : Service() {
         if (vsMonitorJob?.isActive == true) return
         vsMonitorJob = scope.launch {
             var wasVsScreen = false
+            var consecutiveNonVsSamples = 0
             while (capturer.isActive && prefs.value.autoDetectVs) {
                 // Do not inspect royaleAssist screens, scan regions being edited, or compete with
                 // a full lookup already in progress.
@@ -585,12 +586,17 @@ class OverlayService : Service() {
                                 app.ocr.recognizeRaw(frame, 1f, setOf("latin"))["latin"].orEmpty()
                             }
                             val isVsScreen = VsScreenDetector.isVsScreen(lines, frame.width, frame.height)
-                            if (isVsScreen && !wasVsScreen) {
-                                wasVsScreen = true
-                                L.i("auto-vs: VS intro detected; starting opponent scan")
-                                onBubbleTap()
-                            } else if (!isVsScreen) {
-                                wasVsScreen = false
+                            if (isVsScreen) {
+                                consecutiveNonVsSamples = 0
+                                if (!wasVsScreen) {
+                                    wasVsScreen = true
+                                    L.i("auto-vs: VS intro detected; starting opponent scan")
+                                    onBubbleTap()
+                                }
+                            } else {
+                                // A single missed OCR frame must not re-arm the same intro.
+                                consecutiveNonVsSamples++
+                                if (consecutiveNonVsSamples >= 2) wasVsScreen = false
                             }
                         } catch (e: CancellationException) {
                             throw e
