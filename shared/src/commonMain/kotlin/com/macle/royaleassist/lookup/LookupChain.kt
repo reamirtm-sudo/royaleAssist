@@ -82,7 +82,7 @@ class LookupChain(
 
     private class Strategy(val id: String, val web: Boolean, val run: suspend (Ctx) -> List<PlayerHit>)
 
-    private data class StrategyAttempt(val hits: List<PlayerHit>, val failure: Exception? = null)
+    private data class StrategyAttempt(val hits: List<PlayerHit>, val failure: Exception? = null, val millis: Long = 0L)
 
     private val strategies = listOf(
         Strategy("L1 RoyaleAPI exact search", web = true) { ctx ->
@@ -105,17 +105,16 @@ class LookupChain(
             }
         },
         Strategy("L2s RoyaleAPI search without symbols", web = true) { ctx ->
-            // OCR turns ⚡ ★ ❤ ™ into stray characters; the site also finds names with the symbols
-            // removed, and mixed Latin+CJK names when the scripts are separated by a space.
-            val out = mutableListOf<PlayerHit>()
-            // Small-caps digits ("williaMMelolo" for "williammelo10") are tried here too, before prefixes.
-            for (q in symbolVariants(ctx.name) + trailingDigitVariants(ctx.name).take(2)) {
-                val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(q, exact = false))
-                ctx.log("  without symbols '$q': ${rows.size} rows")
-                out += rows
-                if (rows.any { ctx.strong(ctx.sc(it)) }) break
+            // Search independent OCR-cleaned variants together instead of waiting for each response.
+            // Keep result order deterministic when candidates are scored by the outer chain.
+            val variants = (symbolVariants(ctx.name) + trailingDigitVariants(ctx.name).take(2)).distinct()
+            val responses = coroutineScope {
+                variants.map { q ->
+                    async { q to searchRows(ctx, RoyaleApiWeb.searchUrl(q, exact = false), logCacheHit = false) }
+                }.awaitAll()
             }
-            out
+            responses.forEach { (q, rows) -> ctx.log("  without symbols '$q': ${rows.size} rows") }
+            responses.flatMap { it.second }
         },
         Strategy("L2p RoyaleAPI prefix search", web = true) { ctx ->
             // RoyaleAPI matches word prefixes (not substrings), and long or misread names return
@@ -273,14 +272,15 @@ class LookupChain(
         // then process their results in the original order so candidate ranking stays deterministic.
         val initialStarted = clock()
         val initialAttempts = coroutineScope {
-            strategies.take(2).map { strategy ->
+            strategies.take(3).map { strategy ->
                 async {
+                    val started = clock()
                     try {
-                        StrategyAttempt(strategy.run(ctx))
+                        StrategyAttempt(strategy.run(ctx), millis = clock() - started)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        StrategyAttempt(emptyList(), e)
+                        StrategyAttempt(emptyList(), e, clock() - started)
                     }
                 }
             }.awaitAll()
@@ -296,13 +296,16 @@ class LookupChain(
                 initialAttempts[index]
             } else {
                 try {
-                    StrategyAttempt(s.run(ctx))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    StrategyAttempt(emptyList(), e)
-                }
+                    val started = clock()
+                    try {
+                        StrategyAttempt(s.run(ctx), millis = clock() - started)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        StrategyAttempt(emptyList(), e, clock() - started)
+                    }
             }
+            ctx.log("${s.id}: completed in ${attempt.millis} ms")
             val failure = attempt.failure
             if (failure is CloudflareBlockedException) {
                 ctx.cloudflareBlocked = true
