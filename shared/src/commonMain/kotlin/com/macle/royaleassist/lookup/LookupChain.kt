@@ -923,7 +923,7 @@ class LookupChain(
         }
 
         fun isStrong(s: Scored, clan: String?) =
-            s.nameSim >= if (clan == null) STRONG_NAME_ONLY_SIM else STRONG_NAME_SIM &&
+            s.nameSim >= (if (clan == null) STRONG_NAME_ONLY_SIM else STRONG_NAME_SIM) &&
                 (clan == null || s.clanSim >= STRONG_CLAN_SIM)
 
         /** Best candidate among [rows] for a name/clan; used by tests and the chain. */
