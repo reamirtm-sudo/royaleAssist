@@ -506,9 +506,40 @@ private fun ResultContent(
     NameHeader(s.name, s.clanName, s.tag)
     Spacer(Modifier.height(8.dp))
     StatRow(s)
-    if (deckOnly && battle == null) {
+    if (!deckOnly) {
+        val recent = r.recentDecks.take(decksToShow)
+        Spacer(Modifier.height(12.dp))
+        Text("RECENT DECKS", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
+        when {
+            recent.isNotEmpty() -> recent.forEachIndexed { index, deck ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "DECK ${index + 1}" + BattleLog.usageLine(deck).takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Royal.Mist,
+                )
+                DeckGrid(deck.cards)
+            }
+            battle != null -> {
+                Spacer(Modifier.height(6.dp))
+                Text("LATEST BATTLE", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+                DeckGrid(battle)
+                Text(
+                    listOfNotNull(battle.mode, BattleLog.relative(battle.time)).joinToString(", "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Royal.Mist,
+                )
+            }
+            else -> Text(
+                "Recent deck data unavailable" + (r.lastBattleError?.let { ": $it" } ?: ". Try refreshing the player."),
+                style = MaterialTheme.typography.labelSmall,
+                color = Royal.Gold,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    } else if (battle == null) {
         Text(
-            "Last-battle deck unavailable" + (r.lastBattleError?.let { ": $it" } ?: "") + ". Showing stats.",
+            "Last-battle deck unavailable" + (r.lastBattleError?.let { ": $it" } ?: ". Try refreshing the player."),
             style = MaterialTheme.typography.labelSmall,
             color = Royal.Gold,
             modifier = Modifier.padding(top = 4.dp),
