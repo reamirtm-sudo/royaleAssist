@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-debug-apk-${{ github.event.pull_request.head.ref || github.ref }}
+  group: android-debug-apk-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
