@@ -607,8 +607,13 @@ class OverlayService : Service() {
             }
             val tLookup0 = System.currentTimeMillis()
             val result = app.analyzer.lookupPick(ocr.pick)
+            val lookupMillis = System.currentTimeMillis() - tLookup0
             val total = System.currentTimeMillis() - t0
-            L.i("service: scan done in $total ms (ocr ${ocr.millis} ms, ${ocr.mode}${if (ocr.expanded) ", region grown" else ""})")
+            L.i(
+                "service: scan done in $total ms " +
+                    "(capture $tCapture, screen cache $tHash, OCR ${ocr.millis}, lookup $lookupMillis; " +
+                    "${ocr.mode}${if (ocr.expanded) ", region grown" else ""})"
+            )
             // Remember this screen for an instant answer on the next tap.
             // Keep the current screenshot key in memory even when identity is ambiguous.
             // It is written to the persistent cache only after a strong match or user selection.
