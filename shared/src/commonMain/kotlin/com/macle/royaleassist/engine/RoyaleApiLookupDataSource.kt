@@ -10,9 +10,13 @@ import com.macle.royaleassist.lookup.OfficialApi
 import com.macle.royaleassist.lookup.PlayerHit
 import com.macle.royaleassist.lookup.RecentDeck
 import com.macle.royaleassist.lookup.RoyaleApiWeb
+import com.macle.royaleassist.lookup.StringSim
 import com.macle.royaleassist.lookup.tagNoHash
 import com.macle.royaleassist.util.nowMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -49,6 +53,67 @@ class RoyaleApiLookupDataSource(
         } catch (e: Exception) {
             PlayerSearchResponse(emptyList(), errors = listOf(e.message ?: e::class.simpleName.orEmpty()))
         }
+    }
+
+    override suspend fun searchClanMembers(clanName: String): PlayerSearchResponse {
+        val url = RoyaleApiWeb.clanSearchUrl(clanName)
+        if (cache != null) {
+            cache.search(url, cacheTtl, clock())?.let { return PlayerSearchResponse(it) }
+        }
+
+        val html = try {
+            withTimeoutOrNull(SEARCH_TIMEOUT_MS) { http.getHtml(url) }
+                ?: return PlayerSearchResponse(emptyList(), errors = listOf("Clan search request timed out."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudflareBlockedException) {
+            return PlayerSearchResponse(emptyList(), needsVerification = true)
+        } catch (e: Exception) {
+            return PlayerSearchResponse(emptyList(), errors = listOf(e.message ?: "Clan search failed."))
+        }
+
+        val clans = RoyaleApiWeb.parseClanCards(html)
+            .map { card -> card to StringSim.clanSimilarity(card.name, clanName) }
+            .filter { it.second >= MIN_CLAN_SIMILARITY }
+            .sortedWith(
+                compareByDescending<Pair<RoyaleApiWeb.ClanCard, Double>> { it.second }
+                    .thenByDescending { it.first.members ?: 0 }
+                    .thenByDescending { it.first.trophies ?: 0 }
+            )
+            .take(MAX_CLANS_PER_FALLBACK)
+
+        if (clans.isEmpty()) {
+            cache?.putSearch(url, emptyList(), clock())
+            return PlayerSearchResponse(emptyList())
+        }
+
+        val pageResults = coroutineScope {
+            clans.map { (clan, _) ->
+                async {
+                    try {
+                        val page = withTimeoutOrNull(SEARCH_TIMEOUT_MS) { http.getHtml(RoyaleApiWeb.clanUrl(clan.tag)) }
+                            ?: return@async PlayerSearchResponse(emptyList(), errors = listOf("Clan member page timed out."))
+                        PlayerSearchResponse(RoyaleApiWeb.parseClanMembers(page, clan.tag, clan.name))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: CloudflareBlockedException) {
+                        PlayerSearchResponse(emptyList(), needsVerification = true)
+                    } catch (e: Exception) {
+                        PlayerSearchResponse(emptyList(), errors = listOf(e.message ?: "Clan member page failed."))
+                    }
+                }
+            }.awaitAll()
+        }
+        val members = pageResults.flatMap { it.candidates }.distinctBy { it.tag.uppercase() }
+        val response = PlayerSearchResponse(
+            candidates = members,
+            needsVerification = pageResults.any { it.needsVerification },
+            errors = pageResults.flatMap { it.errors },
+        )
+        if (!response.needsVerification && response.errors.isEmpty()) {
+            cache?.putSearch(url, response.candidates, clock())
+        }
+        return response
     }
 
     override suspend fun loadLatestDeck(playerTag: String): LatestDeckResult {
@@ -147,6 +212,8 @@ class RoyaleApiLookupDataSource(
 
     companion object {
         const val MAX_DECKS = 3
+        const val MAX_CLANS_PER_FALLBACK = 2
+        const val MIN_CLAN_SIMILARITY = 0.82
         const val SEARCH_TIMEOUT_MS = 7_000L
         const val OFFICIAL_API_TIMEOUT_MS = 5_000L
         const val WEB_DECK_TIMEOUT_MS = 8_000L
