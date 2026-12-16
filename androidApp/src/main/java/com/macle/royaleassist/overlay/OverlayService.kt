@@ -221,8 +221,11 @@ class OverlayService : Service() {
             .setSmallIcon(R.drawable.ic_bubble)
             .setContentTitle("royaleAssist is running")
             .setContentText(
-                if (RoyaleApiHealth.shared.state.value.needsVerification) "RoyaleAPI needs verification. Open royaleAssist."
-                else "Tap the crown bubble in a battle. Long-press it to set the scan region.",
+                when {
+                    RoyaleApiHealth.shared.state.value.needsVerification -> "RoyaleAPI needs verification. Open royaleAssist."
+                    prefs.value.autoDetectVs -> "Watching for the Clash Royale VS screen. Tap the bubble to scan manually."
+                    else -> "Tap the crown bubble in a battle. Long-press it to set the scan region."
+                },
             )
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
