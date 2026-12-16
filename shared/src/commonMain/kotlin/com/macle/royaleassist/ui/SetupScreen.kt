@@ -129,7 +129,7 @@ fun SetupScreen(
         Column(Modifier.padding(horizontal = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("PLAYER INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = Royal.Gold)
+                    Text("CLASH ROYALE COMPANION", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
                     Text("royaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
                 }
                 Pill("History", primary = false) { navigator.openHistory() }
@@ -166,10 +166,10 @@ fun SetupScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("Know your opponent.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                Text("Read the arena.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    "Read the player on the battle screen, confirm the identity, then explore their recent decks.",
+                    "Identify opponents, verify the right profile and reveal their recent battle decks.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Royal.Mist,
                 )
