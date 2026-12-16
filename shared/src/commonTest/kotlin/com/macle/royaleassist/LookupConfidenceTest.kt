@@ -18,6 +18,24 @@ class LookupConfidenceTest {
     }
 
     @Test
+    fun weakOcrConfidenceRequiresUserConfirmation() {
+        val player = PlayerHit("Macle", "ABC123")
+        val match = LookupChain.Scored(player, 0.97, 0.0, 0.97)
+
+        assertFalse(
+            LookupChain.isStrong(match, clan = null, noClan = false, ocrConfidence = 0.30f),
+            "a weak OCR reading must not auto-confirm a likely match",
+        )
+        assertTrue(
+            LookupChain.isStrong(match, clan = null, noClan = false, ocrConfidence = 0.80f),
+        )
+        assertTrue(
+            LookupChain.isStrong(match, clan = null, noClan = false, ocrConfidence = null),
+            "typed and manually selected names have no OCR confidence gate",
+        )
+    }
+
+    @Test
     fun clanEvidenceKeepsExistingThreshold() {
         val player = PlayerHit("Macle", "ABC123", "Kings & Queens")
         val match = LookupChain.Scored(player, 0.88, 0.98, 0.92)
