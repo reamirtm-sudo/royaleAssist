@@ -5,9 +5,11 @@ on:
     branches:
       - main
       - fix/cloudflare-clearance-verification
+      - perf/latin-ocr-fast-path
   pull_request:
     branches:
       - main
+      - fix/cloudflare-clearance-verification
 
 permissions:
   contents: read
