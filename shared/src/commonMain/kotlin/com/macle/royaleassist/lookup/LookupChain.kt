@@ -289,47 +289,76 @@ class LookupChain(
         ctx.log("exact + fuzzy searches completed in ${clock() - initialStarted} ms")
 
         var bestFrom: String? = null
-        for ((index, s) in strategies.withIndex()) {
-            // Both initial attempts have already started, so keep the successful result from the
-            // other search even when one endpoint returned a Cloudflare challenge.
-            if (index >= initialAttempts.size && s.web && ctx.cloudflareBlocked) continue
+        for ((index, strategy) in strategies.withIndex()) {
+            // The first two independent name searches have already completed in parallel.
+            // If OCR confidence is weak, return the candidates from those searches for manual
+            // confirmation rather than spending seconds on increasingly broad guesses.
+            if (index == initialAttempts.size &&
+                ctx.hint.nameConfidence != null &&
+                ctx.hint.nameConfidence < MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH
+            ) {
+                val best = ctx.candidates.values.maxByOrNull { it.score }
+                if (best != null && best.nameSim >= MIN_NAME_SIM) {
+                    ctx.log("OCR confidence ${ctx.hint.nameConfidence} is below the auto-confirm threshold; asking the user to confirm the candidate")
+                    return finish(
+                        ctx, best, "OCR confidence gate", alternatives(ctx, best), strong = false,
+                        note = "The detected name was uncertain. Confirm the player before loading decks.",
+                    )
+                }
+                ctx.log("OCR confidence ${ctx.hint.nameConfidence} is below the auto-confirm threshold; stopping broad searches")
+                return LookupResult(
+                    query = cleanName,
+                    clanQuery = cleanClan,
+                    hit = null,
+                    strategy = "OCR confidence gate",
+                    confidence = 0.0,
+                    stats = null,
+                    needsVerification = ctx.cloudflareBlocked,
+                    hint = hint,
+                    log = ctx.log,
+                    error = "The detected name is uncertain. Tap the name line in the scan details to correct it.",
+                )
+            }
+
+            if (index >= initialAttempts.size && strategy.web && ctx.cloudflareBlocked) continue
             val attempt = if (index < initialAttempts.size) {
                 initialAttempts[index]
             } else {
+                val started = clock()
                 try {
-                    val started = clock()
-                    try {
-                        StrategyAttempt(s.run(ctx), millis = clock() - started)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        StrategyAttempt(emptyList(), e, clock() - started)
-                    }
+                    StrategyAttempt(strategy.run(ctx), millis = clock() - started)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    StrategyAttempt(emptyList(), e, clock() - started)
+                }
             }
-            ctx.log("${s.id}: completed in ${attempt.millis} ms")
+            ctx.log("${strategy.id}: completed in ${attempt.millis} ms")
             val failure = attempt.failure
             if (failure is CloudflareBlockedException) {
                 ctx.cloudflareBlocked = true
-                ctx.log("${s.id}: blocked by Cloudflare (open the verifier once)")
+                ctx.log("${strategy.id}: blocked by Cloudflare (open the verifier once)")
             } else if (failure != null) {
-                ctx.log("${s.id}: failed: ${failure.message}")
+                ctx.log("${strategy.id}: failed: ${failure.message}")
             }
             val hits = if (failure == null) attempt.hits else emptyList()
-            if (hits.isEmpty()) { ctx.log("${s.id}: no candidates"); continue }
+            if (hits.isEmpty()) {
+                ctx.log("${strategy.id}: no candidates")
+                continue
+            }
             val scored = hits.map { ctx.sc(it) }
             val prevBest = ctx.candidates.values.maxByOrNull { it.score }
-            for (c in scored) {
-                val old = ctx.candidates[c.hit.tag]
-                if (old == null || c.score > old.score) ctx.candidates[c.hit.tag] = c
+            for (candidate in scored) {
+                val old = ctx.candidates[candidate.hit.tag]
+                if (old == null || candidate.score > old.score) ctx.candidates[candidate.hit.tag] = candidate
             }
             val top = scored.maxBy { it.score }
-            ctx.log("${s.id}: ${hits.size} candidates, best ${describe(top)}")
-            if (prevBest == null || top.score > prevBest.score) bestFrom = s.id
-            // The game draws lowercase as small caps, so the case-sensitive exact search alone never
-            // decides: its rows are pooled with the case-insensitive search first.
-            if (s.id.startsWith("L1")) continue
+            ctx.log("${strategy.id}: ${hits.size} candidates, best ${describe(top)}")
+            if (prevBest == null || top.score > prevBest.score) bestFrom = strategy.id
+            // The game's case-sensitive exact search alone never decides; pool it with fuzzy rows.
+            if (strategy.id.startsWith("L1")) continue
             val strongs = ctx.candidates.values.filter { ctx.strong(it) }
-            if (strongs.isNotEmpty()) return decide(ctx, strongs, s.id)
+            if (strongs.isNotEmpty()) return decide(ctx, strongs, strategy.id)
         }
         val best0 = ctx.candidates.values.maxByOrNull { it.score }
         if (best0 != null && best0.nameSim >= MIN_NAME_SIM) {
