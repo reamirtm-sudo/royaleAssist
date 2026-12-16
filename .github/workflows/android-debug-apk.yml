@@ -6,6 +6,7 @@ on:
       - main
       - fix/cloudflare-clearance-verification
       - perf/latin-ocr-fast-path
+      - rebuild/new-visual-design
   pull_request:
     branches:
       - main
