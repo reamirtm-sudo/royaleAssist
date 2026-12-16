@@ -128,7 +128,7 @@ fun QuickLookup(
             colors = colors, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PillButton(if (busy) "Searching…" else "Search player", primary = true, enabled = !busy && name.isNotBlank()) { run() }
+            PillButton(if (busy) "Searching…" else "Search player", primary = true) { run() }
             if (busy) {
                 Spacer(Modifier.padding(start = 12.dp))
                 CircularProgressIndicator(modifier = Modifier.height(20.dp), color = Royal.Elixir, strokeWidth = 2.dp)
