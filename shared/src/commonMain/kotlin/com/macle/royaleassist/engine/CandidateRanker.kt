@@ -56,7 +56,7 @@ class CandidateRanker(
             val confidenceWeight = 0.65 + 0.35 * confidence
             val dominant = Scripts.dominant(hypothesis.text)
             val source = hypothesis.source.removeSuffix("+2nd")
-            val multilingualSource = source in setOf("chinese", "japanese", "korean", "devanagari", "tesseract-ara", "tesseract-rus")
+            val multilingualSource = source in setOf("latin", "chinese", "japanese", "korean", "devanagari", "tesseract-ara", "tesseract-rus")
             val scriptFit = if (dominant == UScript.LATIN || !multilingualSource) {
                 1.0
             } else {
