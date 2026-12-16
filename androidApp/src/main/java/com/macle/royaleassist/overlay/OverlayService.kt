@@ -35,6 +35,7 @@ import com.macle.royaleassist.engine.OcrHypothesisBuilder
 import com.macle.royaleassist.engine.ScoredPlayer
 import com.macle.royaleassist.lookup.LookupResult
 import com.macle.royaleassist.lookup.PlayerStats
+import com.macle.royaleassist.lookup.PlayerHit
 import com.macle.royaleassist.lookup.ScreenHint
 import com.macle.royaleassist.pipeline.OcrOutcome
 import kotlinx.coroutines.currentCoroutineContext
@@ -334,6 +335,7 @@ class OverlayService : Service() {
                     onClose = { cancelJob(); showPanel(PanelState.Hidden) },
                     onRetry = { onBubbleTap() },
                     onPickLine = { line -> pickLine(line, panel.value.linesOrEmpty) },
+                    onChoosePlayer = { candidate -> chooseCandidate(candidate) },
                     onVerify = { openVerifier() },
                     alpha = p.panelAlpha,
                     deckOnly = p.deckOnly,
@@ -659,6 +661,7 @@ class OverlayService : Service() {
         var timings = EngineTimings()
         var failureShown = false
         var ambiguousSummary: String? = null
+        var ambiguousCandidates: List<PlayerHit> = emptyList()
         var notFoundSummary: String? = null
         val thisJob = currentCoroutineContext()[Job]
 
@@ -675,6 +678,7 @@ class OverlayService : Service() {
                     )
                 }
                 is LookupEvent.CandidatesAmbiguous -> {
+                    ambiguousCandidates = event.candidates.map { it.hit }
                     ambiguousSummary = event.candidates.take(4).joinToString("; ") { candidate ->
                         "${candidate.hit.name} · ${candidate.hit.clanName ?: "No Clan"} · #${candidate.hit.tag}"
                     }
@@ -755,7 +759,15 @@ class OverlayService : Service() {
                             LookupProblem.NO_READABLE_NAME -> event.message
                             LookupProblem.DECK_UNAVAILABLE -> event.message
                         }
-                        showPanel(PanelState.NotFound(details, outcome.lines, outcome.pick), pinRequested = pinRequested)
+                        showPanel(
+                            PanelState.NotFound(
+                                message = details,
+                                lines = outcome.lines,
+                                pick = outcome.pick,
+                                candidates = if (event.problem == LookupProblem.PLAYER_AMBIGUOUS) ambiguousCandidates else emptyList(),
+                            ),
+                            pinRequested = pinRequested,
+                        )
                         failureShown = true
                         if (job === thisJob) busy.value = false
                     }
@@ -860,6 +872,76 @@ class OverlayService : Service() {
                 throw e
             } catch (e: Exception) {
                 showPanel(PanelState.NotFound("Could not refresh the deck: ${e.message}", cur.lines, cur.pick), pinRequested = true)
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    /** User-confirmed candidate selection after the automatic matcher correctly abstains. */
+    private fun chooseCandidate(candidate: PlayerHit) {
+        val current = panel.value as? PanelState.NotFound ?: return
+        val pick = current.pick ?: return
+        cancelJob()
+        job = scope.launch {
+            busy.value = true
+            try {
+                when (val deck = app.nextLookupDataSource.loadLatestDeck(candidate.tag)) {
+                    is com.macle.royaleassist.engine.LatestDeckResult.Found -> {
+                        if (deck.battle.cards.size != 8 || deck.decks.none { it.cards.size == 8 }) {
+                            showPanel(
+                                PanelState.NotFound(
+                                    "The selected player was found, but RoyaleAPI did not return a complete 8-card deck.",
+                                    current.lines,
+                                    pick,
+                                ),
+                                pinRequested = true,
+                            )
+                            return@launch
+                        }
+                        val result = LookupResult(
+                            query = pick.name?.text ?: candidate.name,
+                            clanQuery = pick.clan?.text,
+                            hit = candidate,
+                            strategy = "user-selected candidate",
+                            confidence = 1.0,
+                            stats = PlayerStats(
+                                name = candidate.name,
+                                tag = candidate.tag,
+                                clanName = candidate.clanName,
+                                clanTag = candidate.clanTag,
+                                source = "RoyaleAPI player search",
+                            ),
+                            strongMatch = true,
+                            lastBattle = deck.battle,
+                            recentDecks = deck.decks,
+                            hint = pick.hint(),
+                            note = "Player selected manually from the candidate list.",
+                            fetchedAt = System.currentTimeMillis(),
+                            log = listOf("User explicitly selected player #${candidate.tag}."),
+                        )
+                        showPanel(PanelState.Result(current.lines, pick, result), pinRequested = true)
+                    }
+                    is com.macle.royaleassist.engine.LatestDeckResult.Unavailable -> {
+                        showPanel(
+                            PanelState.NotFound(
+                                "Could not load the selected player's deck: ${deck.reason}",
+                                current.lines,
+                                pick,
+                                candidates = listOf(candidate),
+                            ),
+                            pinRequested = true,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                L.e("service: selected player deck load failed", e)
+                showPanel(
+                    PanelState.NotFound("Could not load the selected player's deck: ${e.message}", current.lines, pick, listOf(candidate)),
+                    pinRequested = true,
+                )
             } finally {
                 busy.value = false
             }
