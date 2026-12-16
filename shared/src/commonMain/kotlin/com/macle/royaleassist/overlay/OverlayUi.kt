@@ -246,6 +246,7 @@ fun WarningBadge(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifie
  * Transient result card. Unpinned it is compact and the service hides it after a few seconds;
  * tapping it pins it (timer cancelled) and reveals the OCR line list and actions.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Panel(
     state: PanelState,
@@ -357,7 +358,7 @@ fun Panel(
                 is PanelState.NotFound -> {
                     state.pick?.name?.let { NameHeader(it.text, state.pick.clan?.text, null) }
                     Text(state.message, color = Royal.Danger, style = MaterialTheme.typography.bodyMedium)
-                    if (pinned && state.candidates.isNotEmpty() && onPickCandidate != null) {
+                    if (state.candidates.isNotEmpty() && onPickCandidate != null) {
                         Spacer(Modifier.height(8.dp))
                         Text("Choose the correct player to load their decks:", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
