@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -118,48 +119,80 @@ class RoyaleApiLookupDataSource(
 
     override suspend fun loadLatestDeck(playerTag: String): LatestDeckResult {
         val tag = tagNoHash(playerTag)
-        var apiFailure: String? = null
-
         val token = try {
             tokenProvider()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            apiFailure = "Could not read the API token: ${e.message}"
             null
         }
 
-        if (!token.isNullOrBlank()) {
-            try {
-                val apiBattles = withTimeoutOrNull(OFFICIAL_API_TIMEOUT_MS) { officialApi.battleLog(tag, token) }
-                if (apiBattles == null) {
-                    apiFailure = "Official battle log timed out."
-                } else {
-                    val battles = BattleLog.fromApiAll(apiBattles, tag)
-                    if (battles.isNotEmpty()) {
-                        return LatestDeckResult.Found(
-                            battle = battles.first(),
-                            decks = BattleLog.uniqueDecks(battles, MAX_DECKS),
-                        )
-                    }
-                    apiFailure = "The official battle log returned no usable battles."
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                apiFailure = "Official battle log failed: ${e.message}"
-            }
-        }
+        // Without an official token there is only one supported source.
+        if (token.isNullOrBlank()) return loadWebDeck(tag)
 
+        // With a token, race the two independent battle-history sources. The first valid complete
+        // deck wins; a slow or blocked source cannot hold up the other one.
+        return coroutineScope {
+            val apiTask = async { loadOfficialDeck(tag, token) }
+            val webTask = async { loadWebDeck(tag) }
+            var apiDone = false
+            var webDone = false
+            val failures = mutableListOf<LatestDeckResult.Unavailable>()
+
+            while (!apiDone || !webDone) {
+                val (source, result) = select<Pair<String, LatestDeckResult>> {
+                    if (!apiDone) apiTask.onAwait { "official" to it }
+                    if (!webDone) webTask.onAwait { "web" to it }
+                }
+
+                if (result is LatestDeckResult.Found) {
+                    if (source == "official") webTask.cancel() else apiTask.cancel()
+                    return@coroutineScope result
+                }
+
+                failures += result as LatestDeckResult.Unavailable
+                if (source == "official") apiDone = true else webDone = true
+            }
+
+            val reason = failures.joinToString(" ") { it.reason }.ifBlank {
+                "No complete battle history was returned."
+            }
+            LatestDeckResult.Unavailable(
+                reason = reason,
+                needsVerification = failures.any { it.needsVerification },
+            )
+        }
+    }
+
+    private suspend fun loadOfficialDeck(tag: String, token: String): LatestDeckResult {
+        return try {
+            val apiBattles = withTimeoutOrNull(OFFICIAL_API_TIMEOUT_MS) { officialApi.battleLog(tag, token) }
+                ?: return LatestDeckResult.Unavailable("Official battle log timed out.")
+            val battles = BattleLog.fromApiAll(apiBattles, tag)
+            val newest = battles.firstOrNull()
+                ?: return LatestDeckResult.Unavailable("Official battle log returned no usable battles.")
+            if (newest.cards.size != 8) {
+                return LatestDeckResult.Unavailable("Official battle log returned an incomplete deck.")
+            }
+            LatestDeckResult.Found(
+                battle = newest,
+                decks = BattleLog.uniqueDecks(battles.filter { it.cards.size == 8 }, MAX_DECKS),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LatestDeckResult.Unavailable("Official battle log failed: ${e.message}")
+        }
+    }
+
+    private suspend fun loadWebDeck(tag: String): LatestDeckResult {
         return try {
             val html = withTimeoutOrNull(WEB_DECK_TIMEOUT_MS) { http.getHtml(RoyaleApiWeb.battlesUrl(tag)) }
                 ?: return LatestDeckResult.Unavailable("Battle history request timed out.")
             val battles = BattleLog.parseRoyaleApiBattles(html, tag)
+                .filter { it.cards.size == 8 }
             val newest = battles.firstOrNull()
-                ?: return LatestDeckResult.Unavailable(
-                    apiFailure?.let { "$it RoyaleAPI returned no readable battles." }
-                        ?: "RoyaleAPI returned no readable battles."
-                )
+                ?: return LatestDeckResult.Unavailable("RoyaleAPI returned no complete 8-card battle deck.")
             LatestDeckResult.Found(
                 battle = newest,
                 decks = BattleLog.uniqueDecks(battles, MAX_DECKS),
@@ -169,9 +202,7 @@ class RoyaleApiLookupDataSource(
         } catch (e: CloudflareBlockedException) {
             LatestDeckResult.Unavailable("RoyaleAPI needs browser verification.", needsVerification = true)
         } catch (e: Exception) {
-            LatestDeckResult.Unavailable(
-                listOfNotNull(apiFailure, "Battle history failed: ${e.message}").joinToString(" ")
-            )
+            LatestDeckResult.Unavailable("RoyaleAPI battle history failed: ${e.message}")
         }
     }
 
