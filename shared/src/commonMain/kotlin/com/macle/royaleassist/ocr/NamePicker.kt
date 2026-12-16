@@ -48,7 +48,7 @@ object NamePicker {
 
     private val LABELS = listOf(
         // "League 5", also with a stray leading character from the badge ("MLeague 5", "|League5").
-        Regex("^[^a-z0-9]*[a-z]?[^a-z0-9]*lea[gq]ue\\s*\\d+\\W*$", RegexOption.IGNORE_CASE),
+        Regex("^[^a-z0-9]*[a-z]?\\s*lea[gq]ue\\s*\\d+\\W*$", RegexOption.IGNORE_CASE),
         Regex("^time\\s*left\\W*$", RegexOption.IGNORE_CASE),
         Regex("^next\\W*$", RegexOption.IGNORE_CASE),
         Regex("^max\\W*\\d*$", RegexOption.IGNORE_CASE),
