@@ -520,7 +520,11 @@ class OverlayService : Service() {
     }
 
     private fun openVerifier() {
-        val q = (panel.value as? PanelState.Result)?.pick?.name?.text
+        val q = when (val current = panel.value) {
+            is PanelState.Result -> current.result?.hit?.tag?.let { "#$it" } ?: current.pick.name?.text
+            is PanelState.NotFound -> current.candidates.firstOrNull()?.tag?.let { "#$it" } ?: current.pick?.name?.text
+            PanelState.Hidden -> null
+        }
         startActivity(VerifyActivity.intent(this, q))
     }
 
@@ -744,6 +748,7 @@ class OverlayService : Service() {
                         result.error ?: "Could not load this player's profile. Try again or verify RoyaleAPI.",
                         lines,
                         pick,
+                        candidates = listOf(candidate),
                         needsVerification = result.needsVerification,
                     ),
                     pinRequested = true,
