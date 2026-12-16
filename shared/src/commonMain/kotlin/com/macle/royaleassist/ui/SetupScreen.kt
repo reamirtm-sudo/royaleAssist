@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -100,6 +101,7 @@ fun SetupScreen(
     var lookupResult by remember { mutableStateOf<LookupResult?>(null) }
     var noClanQuery by remember { mutableStateOf(false) }
     var leagueQuery by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf("Home") }
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { canOverlay = overlay?.canDrawOverlays() ?: false }
@@ -124,25 +126,65 @@ fun SetupScreen(
             .padding(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(Modifier.padding(horizontal = 4.dp)) {
+        Column(Modifier.padding(horizontal = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("royaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Gold, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("PLAYER INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = Royal.Gold)
+                    Text("royaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                }
                 Pill("History", primary = false) { navigator.openHistory() }
             }
-            Text(
-                if (overlay != null) "Tap the crown bubble in a battle and royaleAssist reads the opponent's name off the screen and looks them up."
-                else if (capture != null) "Start the screen capture and the bubble, then tap the bubble's play button in a battle: royaleAssist reads the opponent's name off the screen and shows their decks over the game. You can also look up a name or scan a screenshot."
-                else "Look up an opponent by name, or scan a battle screenshot: the name and clan are read on the device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Royal.Mist,
-            )
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Royal.Slate, Royal.Navy, Royal.Night)))
+                    .border(1.dp, Royal.Slate, RoundedCornerShape(22.dp))
+                    .padding(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (overlay != null && status.running) "BUBBLE ONLINE" else if (overlay != null) "BATTLE COMPANION"
+                        else if (capture != null) "SCREEN SCAN" else "PLAYER SEARCH",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Royal.Gold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        when (royaleApi.status) {
+                            RoyaleApiStatus.Verified -> "API VERIFIED"
+                            RoyaleApiStatus.NeedsVerification -> "API CHECK NEEDED"
+                            RoyaleApiStatus.Unknown -> "API NOT CHECKED"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (royaleApi.status) {
+                            RoyaleApiStatus.Verified -> Royal.Gold
+                            RoyaleApiStatus.NeedsVerification -> Royal.Danger
+                            RoyaleApiStatus.Unknown -> Royal.Mist
+                        },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Know your opponent.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    "Read the player on the battle screen, confirm the identity, then explore their recent decks.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Royal.Mist,
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            ChoiceChip("Home", selected = page == "Home") { page = "Home" }
+            ChoiceChip("Overlay", selected = page == "Overlay") { page = "Overlay" }
+            ChoiceChip("Advanced", selected = page == "Advanced") { page = "Advanced" }
         }
 
-        if (capture != null) CaptureSection(capture, prefs.decksToShow, navigator)
-
-        topContent?.invoke()
-
-        if (overlay != null) SectionCard("Permissions") {
+        if (page == "Home") {
+            if (capture != null) CaptureSection(capture, prefs.decksToShow, navigator)
+            topContent?.invoke()
+            if (overlay != null) SectionCard("Permissions") {
             Step(
                 done = canOverlay,
                 title = "Show the bubble over other apps",
@@ -170,6 +212,8 @@ fun SetupScreen(
             )
         }
 
+        }
+        if (page == "Overlay") {
         SectionCard("Overlay") {
             if (overlay != null) SliderRow(
                 label = "Bubble opacity",
@@ -258,6 +302,8 @@ fun SetupScreen(
             ) { on -> scope.launch { settings.setFullScreenFallback(on) } }
         }
 
+        }
+        if (page == "Advanced") {
         SectionCard("Lookup") {
             Text(
                 "Clash Royale API token (optional). With a token the card shows wins, losses and the deck from the official API, " +
@@ -378,6 +424,7 @@ fun SetupScreen(
             }
             }
         }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -491,9 +538,10 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Royal.Navy)
-            .padding(16.dp)
+            .border(1.dp, Royal.Slate.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+            .padding(17.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
         Spacer(Modifier.height(10.dp))
