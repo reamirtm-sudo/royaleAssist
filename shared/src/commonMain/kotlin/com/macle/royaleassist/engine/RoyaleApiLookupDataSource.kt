@@ -13,6 +13,7 @@ import com.macle.royaleassist.lookup.RoyaleApiWeb
 import com.macle.royaleassist.lookup.tagNoHash
 import com.macle.royaleassist.util.nowMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Real data source for the new engine. Player identity is found from search pages; deck data comes
@@ -36,7 +37,9 @@ class RoyaleApiLookupDataSource(
         }
 
         return try {
-            val rows = RoyaleApiWeb.parseSearch(http.getHtml(url))
+            val html = withTimeoutOrNull(SEARCH_TIMEOUT_MS) { http.getHtml(url) }
+                ?: return PlayerSearchResponse(emptyList(), errors = listOf("Search request timed out."))
+            val rows = RoyaleApiWeb.parseSearch(html)
             cache?.putSearch(url, rows, clock())
             PlayerSearchResponse(rows)
         } catch (e: CancellationException) {
@@ -63,15 +66,19 @@ class RoyaleApiLookupDataSource(
 
         if (!token.isNullOrBlank()) {
             try {
-                val apiBattles = officialApi.battleLog(tag, token)
-                val battles = BattleLog.fromApiAll(apiBattles, tag)
-                if (battles.isNotEmpty()) {
-                    return LatestDeckResult.Found(
-                        battle = battles.first(),
-                        decks = BattleLog.uniqueDecks(battles, MAX_DECKS),
-                    )
+                val apiBattles = withTimeoutOrNull(OFFICIAL_API_TIMEOUT_MS) { officialApi.battleLog(tag, token) }
+                if (apiBattles == null) {
+                    apiFailure = "Official battle log timed out."
+                } else {
+                    val battles = BattleLog.fromApiAll(apiBattles, tag)
+                    if (battles.isNotEmpty()) {
+                        return LatestDeckResult.Found(
+                            battle = battles.first(),
+                            decks = BattleLog.uniqueDecks(battles, MAX_DECKS),
+                        )
+                    }
+                    apiFailure = "The official battle log returned no usable battles."
                 }
-                apiFailure = "The official battle log returned no usable battles."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -80,7 +87,8 @@ class RoyaleApiLookupDataSource(
         }
 
         return try {
-            val html = http.getHtml(RoyaleApiWeb.battlesUrl(tag))
+            val html = withTimeoutOrNull(WEB_DECK_TIMEOUT_MS) { http.getHtml(RoyaleApiWeb.battlesUrl(tag)) }
+                ?: return LatestDeckResult.Unavailable("Battle history request timed out.")
             val battles = BattleLog.parseRoyaleApiBattles(html, tag)
             val newest = battles.firstOrNull()
                 ?: return LatestDeckResult.Unavailable(
@@ -109,7 +117,9 @@ class RoyaleApiLookupDataSource(
     override suspend fun loadExtraDecks(playerTag: String, current: List<RecentDeck>): List<RecentDeck> {
         if (current.size >= MAX_DECKS) return current
 
-        val html = http.getHtml(RoyaleApiWeb.decksUrl(tagNoHash(playerTag)))
+        val html = withTimeoutOrNull(EXTRA_DECK_TIMEOUT_MS) {
+            http.getHtml(RoyaleApiWeb.decksUrl(tagNoHash(playerTag)))
+        } ?: return current
         val tab = BattleLog.parseRoyaleApiDecksTab(html)
         if (tab.isEmpty()) return current
 
@@ -137,5 +147,9 @@ class RoyaleApiLookupDataSource(
 
     companion object {
         const val MAX_DECKS = 3
+        const val SEARCH_TIMEOUT_MS = 7_000L
+        const val OFFICIAL_API_TIMEOUT_MS = 5_000L
+        const val WEB_DECK_TIMEOUT_MS = 8_000L
+        const val EXTRA_DECK_TIMEOUT_MS = 3_000L
     }
 }
