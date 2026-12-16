@@ -330,9 +330,10 @@ class LookupChain(
         val best0 = ctx.candidates.values.maxByOrNull { it.score }
         if (best0 != null && best0.nameSim >= MIN_NAME_SIM) {
             ctx.log("no strong match; using best weak candidate ${describe(best0)}")
-            val best = weakTieByRecency(ctx, best0)
+            val best = best0
+            ctx.log("weak match: skipping recency/profile requests; identity is not confirmed")
             val note = if (ctx.noClan && !best.hit.clanName.isNullOrBlank()) {
-                "The opponent showed No Clan; this player is in ${best.hit.clanName}."
+                "The opponent showed No Clan; this candidate is in ${best.hit.clanName}."
             } else null
             return finish(ctx, best, bestFrom ?: "best weak candidate", alternatives(ctx, best), strong = false, note = note)
         }
@@ -564,6 +565,26 @@ class LookupChain(
         ctx: Ctx, found: Scored, strategy: String, alternatives: List<PlayerHit>, strong: Boolean, note: String? = null,
     ): LookupResult {
         ctx.log("$strategy: picked ${describe(found)}")
+        if (!strong) {
+            val candidates = (listOf(found.hit) + alternatives).distinctBy { it.tag }.take(5)
+            ctx.log("unverified candidate: no profile or deck request, no result cache write")
+            return LookupResult(
+                query = ctx.name,
+                clanQuery = ctx.clan,
+                hit = found.hit,
+                strategy = strategy,
+                confidence = found.score,
+                stats = null,
+                alternatives = candidates,
+                needsVerification = ctx.cloudflareBlocked,
+                strongMatch = false,
+                hint = ctx.hint,
+                note = note,
+                fetchedAt = clock(),
+                log = ctx.log,
+                error = "Could not confidently identify this player. Check the detected name and clan, then scan again.",
+            )
+        }
         // The search found a player whose stats are already cached (e.g. a different OCR reading).
         if (cache != null && !ctx.bypassCache) {
             val c = cache.byTag(found.hit.tag)
@@ -773,6 +794,8 @@ class LookupChain(
         const val TROPHY_TOLERANCE = 30
         const val FALLBACK_SOURCE = "search result only"
         const val STRONG_NAME_SIM = 0.85
+        /** Name-only matches need near-exact OCR similarity because there is no clan to corroborate them. */
+        const val STRONG_NAME_ONLY_SIM = 0.92
         const val STRONG_CLAN_SIM = 0.75
         const val STRONG_EXACT_CLAN = 0.95
         /** Short (<= 4 characters) or emoji-decorated names: the name search is hopeless, check many clans. */
@@ -882,8 +905,8 @@ class LookupChain(
         }
 
         fun isStrong(s: Scored, clan: String?, noClan: Boolean, nameUnique: Boolean = false): Boolean = when {
-            noClan && clan == null -> s.nameSim >= STRONG_NAME_SIM && s.clanSim >= 1.0
-            clan == null -> s.nameSim >= STRONG_NAME_SIM
+            noClan && clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM && s.clanSim >= 1.0
+            clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM
             // A known clan must match exactly unless no other candidate has this name.
             else -> s.nameSim >= STRONG_NAME_SIM && (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM)
         }
@@ -900,7 +923,8 @@ class LookupChain(
         }
 
         fun isStrong(s: Scored, clan: String?) =
-            s.nameSim >= STRONG_NAME_SIM && (clan == null || s.clanSim >= STRONG_CLAN_SIM)
+            s.nameSim >= if (clan == null) STRONG_NAME_ONLY_SIM else STRONG_NAME_SIM &&
+                (clan == null || s.clanSim >= STRONG_CLAN_SIM)
 
         /** Best candidate among [rows] for a name/clan; used by tests and the chain. */
         fun best(rows: List<PlayerHit>, name: String, clan: String?): Scored? =
