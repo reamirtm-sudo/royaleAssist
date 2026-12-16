@@ -67,4 +67,28 @@ class OpponentLookupEngineTest {
         assertIs<LookupProblem>(failure.problem)
         assertTrue(failure.problem == LookupProblem.NETWORK_ERROR)
     }
+    @Test
+    fun clanFallbackCanResolvePlayerAfterNameSearchMisses() = runTest {
+        val source = object : OpponentLookupDataSource {
+            override suspend fun searchPlayers(query: String, exact: Boolean) =
+                PlayerSearchResponse(emptyList())
+
+            override suspend fun searchClanMembers(clanName: String) =
+                PlayerSearchResponse(listOf(PlayerHit("MasterX", "CCC333", "Night Crew")))
+
+            override suspend fun loadLatestDeck(playerTag: String) =
+                LatestDeckResult.Found(battle, listOf(RecentDeck(cards)))
+        }
+        val events = OpponentLookupEngine(source).lookup(
+            OpponentClues(listOf(NameHypothesis("MasterX", 0.99f, "latin")), clan = "Night Crew")
+        ).toList()
+
+        assertTrue(events.any {
+            it is LookupEvent.StageChanged &&
+                it.stage == com.macle.royaleassist.engine.LookupStage.SEARCHING_CLAN
+        })
+        assertTrue(events.any { it is LookupEvent.PlayerFound && it.player.hit.tag == "CCC333" })
+        assertTrue(events.any { it is LookupEvent.DeckReady && it.tag == "CCC333" })
+    }
+
 }
