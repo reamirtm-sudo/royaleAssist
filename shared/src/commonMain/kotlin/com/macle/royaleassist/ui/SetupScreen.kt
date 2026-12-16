@@ -265,7 +265,7 @@ fun SetupScreen(
                 body = "Results stay until you close them.",
                 checked = prefs.alwaysPin,
             ) { on -> setOverlay { it.copy(alwaysPin = on) } }
-            SwitchRow(
+            if (overlay != null) SwitchRow(
                 title = "Auto-detect VS",
                 body = "While screen capture is active, watches for the Clash Royale VS intro and scans once per match. Uses occasional screen captures and OCR.",
                 checked = prefs.autoDetectVs,
