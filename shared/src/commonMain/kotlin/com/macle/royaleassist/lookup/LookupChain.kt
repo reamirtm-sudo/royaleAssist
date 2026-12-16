@@ -43,7 +43,8 @@ enum class LookupOrigin {
  * all comparisons are case-insensitive and the exact search is only the cheap first try.
  *
  * Stats come from the official API when a token is configured, else from the RoyaleAPI profile
- * page, else just the search hit.
+ * page, else just the search hit. Recent decks are retrieved for every confirmed result; the
+ * display preference controls layout, not whether the data is loaded.
  */
 class LookupChain(
     private val http: HttpClients,
