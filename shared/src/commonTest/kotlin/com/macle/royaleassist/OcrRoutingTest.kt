@@ -42,6 +42,13 @@ class OcrRoutingTest {
     }
 
     @Test
+    fun acceptsClearLatinNameWithExplicitNoClan() {
+        val name = line("MasterX", 100, 150, confidence = 0.8f, warmth = 0.30)
+        val noClan = line("No Clan", 156, 184, confidence = 0.75f)
+        assertTrue(OcrRouting.canUseLatinFastPath(listOf(name, noClan)))
+    }
+
+    @Test
     fun fallsBackWhenClanIsMissingOrUsesAnotherScript() {
         val name = line("MasterX", 100, 150, confidence = 0.8f, warmth = 0.30)
         assertFalse(OcrRouting.canUseLatinFastPath(listOf(name)))
