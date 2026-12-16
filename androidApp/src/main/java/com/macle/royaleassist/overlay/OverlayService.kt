@@ -40,6 +40,7 @@ import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.NamePicker
 import com.macle.royaleassist.ocr.NamePick
 import com.macle.royaleassist.ocr.OcrLine
+import com.macle.royaleassist.ocr.VsScreenDetector
 import com.macle.royaleassist.image.toArgbImage
 import com.macle.royaleassist.settings.OverlayPrefs
 import com.macle.royaleassist.ui.OverlayStatus
@@ -108,6 +109,7 @@ class OverlayService : Service() {
     private var job: Job? = null
     private var hideJob: Job? = null
     private var previewJob: Job? = null
+    private var vsMonitorJob: Job? = null
     private var pendingCapture = false
     /** Fingerprints of the last scanned screen, so a manual correction can update its cache entry. */
     private var lastScreenKeys: com.macle.royaleassist.cache.ScreenCache.Keys? = null
@@ -121,6 +123,8 @@ class OverlayService : Service() {
         capturer.onStopped = {
             scope.launch {
                 _status.update { it.copy(capturing = false) }
+                vsMonitorJob?.cancel()
+                vsMonitorJob = null
                 goForeground(withProjection = false)
             }
         }
@@ -132,6 +136,7 @@ class OverlayService : Service() {
                 prefs.value = p
                 if (old.scale != p.scale) { clampBubble(); positionPanel() }
                 if (p.alwaysPin && panelRoot != null) pinPanel()
+                syncVsMonitor()
             }
         }
         addBubble()
@@ -194,7 +199,9 @@ class OverlayService : Service() {
         if (pendingCapture) {
             pendingCapture = false
             // Let the consent dialog disappear before grabbing the screen.
-            scope.launch { delay(600); onBubbleTap() }
+            scope.launch { delay(600); onBubbleTap(); syncVsMonitor() }
+        } else {
+            syncVsMonitor()
         }
     }
 
@@ -539,6 +546,64 @@ class OverlayService : Service() {
         startActivity(VerifyActivity.intent(this, q))
     }
 
+    /** Starts a low-frequency, opt-in VS watcher after Android screen-capture consent. */
+    private fun syncVsMonitor() {
+        if (!prefs.value.autoDetectVs || !capturer.isActive) {
+            vsMonitorJob?.cancel()
+            vsMonitorJob = null
+            return
+        }
+        if (vsMonitorJob?.isActive == true) return
+        vsMonitorJob = scope.launch {
+            var wasVsScreen = false
+            while (capturer.isActive && prefs.value.autoDetectVs) {
+                // Do not inspect royaleAssist screens, scan regions being edited, or compete with
+                // a full lookup already in progress.
+                if (app.ownScreensResumed == 0 && !busy.value && job?.isActive != true && regionRoot == null) {
+                    val frame = try {
+                        capturer.capture {
+                            setOverlaysVisible(false)
+                            awaitFrame(); awaitFrame()
+                            delay(40)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        L.w("auto-vs: screen sample failed: ${e.message}")
+                        null
+                    } finally {
+                        setOverlaysVisible(true)
+                    }
+                    if (frame != null) {
+                        try {
+                            // Latin-only OCR is the cheap probe. Full multilingual OCR and the
+                            // RoyaleAPI lookup run only after the central VS marker is detected.
+                            val lines = withContext(Dispatchers.Default) {
+                                app.ocr.recognizeRaw(frame, 1f, setOf("latin"))["latin"].orEmpty()
+                            }
+                            val isVsScreen = VsScreenDetector.isVsScreen(lines, frame.width, frame.height)
+                            if (isVsScreen && !wasVsScreen) {
+                                wasVsScreen = true
+                                L.i("auto-vs: VS intro detected; starting opponent scan")
+                                onBubbleTap()
+                            } else if (!isVsScreen) {
+                                wasVsScreen = false
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            L.w("auto-vs: OCR probe failed: ${e.message}")
+                        } finally {
+                            frame.recycle()
+                        }
+                    }
+                }
+                delay(AUTO_VS_POLL_MS)
+            }
+        }
+        L.i("auto-vs: watcher started")
+    }
+
     private fun onBubbleTap() {
         if (job?.isActive == true) return
         if (app.ownScreensResumed > 0) {
@@ -841,6 +906,7 @@ class OverlayService : Service() {
         const val EXTRA_RESULT_DATA = "resultData"
         const val AUTO_HIDE_MS = 10_000L
         const val REGION_FLASH_MS = 2_500L
+        private const val AUTO_VS_POLL_MS = 900L
         private const val CHANNEL = "overlay"
         private const val NOTIF_ID = 7
 
