@@ -2,6 +2,8 @@ package com.macle.royaleassist.engine
 
 import com.macle.royaleassist.lookup.PlayerHit
 import com.macle.royaleassist.lookup.StringSim
+import com.macle.royaleassist.ocr.Scripts
+import com.macle.royaleassist.text.UScript
 
 /**
  * Deterministic player matching. The ranker deliberately prefers "not sure" over selecting a
@@ -50,8 +52,18 @@ class CandidateRanker(
         hypotheses: List<NameHypothesis>,
     ): ScoredPlayer {
         val nameScore = hypotheses.maxOf { hypothesis ->
-            val confidenceWeight = 0.90 + 0.10 * hypothesis.confidence.coerceIn(0f, 1f)
-            StringSim.similarity(hit.name, hypothesis.normalizedText) * confidenceWeight
+            val confidence = hypothesis.confidence.coerceIn(0f, 1f)
+            val confidenceWeight = 0.65 + 0.35 * confidence
+            val dominant = Scripts.dominant(hypothesis.text)
+            val source = hypothesis.source.removeSuffix("+2nd")
+            val multilingualSource = source in setOf("chinese", "japanese", "korean", "devanagari", "tesseract-ara", "tesseract-rus")
+            val scriptFit = if (dominant == UScript.LATIN || !multilingualSource) {
+                1.0
+            } else {
+                Scripts.fitFraction(hypothesis.text, source)
+            }
+            val scriptWeight = 0.80 + 0.20 * scriptFit
+            StringSim.similarity(hit.name, hypothesis.normalizedText) * confidenceWeight * scriptWeight
         }
 
         val clanScore = when {
