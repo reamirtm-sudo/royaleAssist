@@ -57,7 +57,7 @@ class OpponentLookupEngine(
             }.awaitAll()
         }
         val searchMs = (clock() - searchStarted).coerceAtLeast(0)
-        val hits = searches.flatMap { it.candidates }.distinctBy { it.tag.trim().removePrefix("#").uppercase() }
+        val hits = searches.flatMap { it.candidates }
         val needsVerification = searches.any { it.needsVerification }
 
         when (val resolution = ranker.resolve(clues, hits)) {
@@ -68,8 +68,7 @@ class OpponentLookupEngine(
                 return@flow
             }
             is CandidateResolution.NoMatch -> {
-                val networkFailed = !needsVerification && searches.isNotEmpty() &&
-                    searches.all { it.candidates.isEmpty() && it.errors.isNotEmpty() }
+                val networkFailed = !needsVerification && searches.any { it.candidates.isEmpty() && it.errors.isNotEmpty() }
                 val problem = when {
                     needsVerification -> LookupProblem.CLOUDFLARE_VERIFICATION_REQUIRED
                     networkFailed -> LookupProblem.NETWORK_ERROR
