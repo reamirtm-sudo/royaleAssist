@@ -70,6 +70,7 @@ import androidx.compose.foundation.layout.FlowRow
 import com.macle.royaleassist.lookup.LastBattle
 import com.macle.royaleassist.lookup.DeckCard
 import com.macle.royaleassist.lookup.LookupResult
+import com.macle.royaleassist.lookup.PlayerHit
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.CompositionLocalProvider
@@ -144,7 +145,13 @@ sealed interface PanelState {
     data class Result(val lines: List<OcrLine>, val pick: NamePick, val result: LookupResult?) : PanelState
 
     /** Nothing usable: no name on screen, capture refused, error... */
-    data class NotFound(val message: String, val lines: List<OcrLine> = emptyList(), val pick: NamePick? = null) : PanelState
+    data class NotFound(
+        val message: String,
+        val lines: List<OcrLine> = emptyList(),
+        val pick: NamePick? = null,
+        val candidates: List<PlayerHit> = emptyList(),
+        val needsVerification: Boolean = false,
+    ) : PanelState
 
     val linesOrEmpty: List<OcrLine>
         get() = when (this) {
@@ -240,6 +247,7 @@ fun WarningBadge(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifie
  * Transient result card. Unpinned it is compact and the service hides it after a few seconds;
  * tapping it pins it (timer cancelled) and reveals the OCR line list and actions.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Panel(
     state: PanelState,
@@ -249,6 +257,7 @@ fun Panel(
     onRetry: (() -> Unit)?,
     onPickLine: (OcrLine) -> Unit,
     onVerify: () -> Unit,
+    onPickCandidate: ((PlayerHit) -> Unit)? = null,
     alpha: Float = 0.95f,
     deckOnly: Boolean = false,
     onRefresh: ((String) -> Unit)? = null,
@@ -350,6 +359,22 @@ fun Panel(
                 is PanelState.NotFound -> {
                     state.pick?.name?.let { NameHeader(it.text, state.pick.clan?.text, null) }
                     Text(state.message, color = Royal.Danger, style = MaterialTheme.typography.bodyMedium)
+                    if (state.needsVerification) {
+                        Spacer(Modifier.height(6.dp))
+                        PillButton("Verify RoyaleAPI", primary = true, onClick = onVerify)
+                    }
+                    if (state.candidates.isNotEmpty() && onPickCandidate != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Choose the correct player to load their decks:", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            state.candidates.take(4).forEach { candidate ->
+                                PillButton(
+                                    "${candidate.name} · #${candidate.tag}",
+                                    primary = false,
+                                ) { onPickCandidate(candidate) }
+                            }
+                        }
+                    }
                 }
                 is PanelState.Result -> ResultContent(state, onVerify, deckOnly, pinned, decksToShow, deckIndex, onDeckStep)
             }
@@ -481,9 +506,40 @@ private fun ResultContent(
     NameHeader(s.name, s.clanName, s.tag)
     Spacer(Modifier.height(8.dp))
     StatRow(s)
-    if (deckOnly && battle == null) {
+    if (!deckOnly) {
+        val recent = r.recentDecks.take(decksToShow)
+        Spacer(Modifier.height(12.dp))
+        Text("RECENT DECKS", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
+        when {
+            recent.isNotEmpty() -> recent.forEachIndexed { index, deck ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "DECK ${index + 1}" + BattleLog.usageLine(deck).takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Royal.Mist,
+                )
+                DeckGrid(deck.cards)
+            }
+            battle != null -> {
+                Spacer(Modifier.height(6.dp))
+                Text("LATEST BATTLE", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+                DeckGrid(battle)
+                Text(
+                    listOfNotNull(battle.mode, BattleLog.relative(battle.time)).joinToString(", "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Royal.Mist,
+                )
+            }
+            else -> Text(
+                "Recent deck data unavailable" + (r.lastBattleError?.let { ": $it" } ?: ". Try refreshing the player."),
+                style = MaterialTheme.typography.labelSmall,
+                color = Royal.Gold,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    } else if (battle == null) {
         Text(
-            "Last-battle deck unavailable" + (r.lastBattleError?.let { ": $it" } ?: "") + ". Showing stats.",
+            "Last-battle deck unavailable" + (r.lastBattleError?.let { ": $it" } ?: ". Try refreshing the player."),
             style = MaterialTheme.typography.labelSmall,
             color = Royal.Gold,
             modifier = Modifier.padding(top = 4.dp),

@@ -49,6 +49,8 @@ data class ScreenHint(
     val trophies: Int? = null,
     /** The name probably has emoji/symbols OCR did not read (text starts far right of the clan). */
     val decorated: Boolean = false,
+    /** OCR confidence for the selected name; null for a typed query or a manual line selection. */
+    val nameConfidence: Float? = null,
 ) {
     fun describe() = listOfNotNull(
         clan?.let { "clan '$it'" } ?: if (noClan) "no clan" else "clan unknown",
@@ -70,9 +72,9 @@ data class LookupResult(
     val needsVerification: Boolean = false,
     /** False when the pick is only the best weak candidate (name or clan did not fully match). */
     val strongMatch: Boolean = false,
-    /** The player's deck in their most recent battle (only fetched when the deck view is on). */
+    /** The player's deck in their most recent battle. Loaded independently of display layout. */
     val lastBattle: LastBattle? = null,
-    /** Up to three unique recent decks, newest first (deck view). */
+    /** Up to three unique recent decks, newest first. */
     val recentDecks: List<RecentDeck> = emptyList(),
     /** Why [lastBattle] is missing although it was requested. */
     val lastBattleError: String? = null,

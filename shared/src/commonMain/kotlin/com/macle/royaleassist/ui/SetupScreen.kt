@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -100,6 +101,7 @@ fun SetupScreen(
     var lookupResult by remember { mutableStateOf<LookupResult?>(null) }
     var noClanQuery by remember { mutableStateOf(false) }
     var leagueQuery by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf("Home") }
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { canOverlay = overlay?.canDrawOverlays() ?: false }
@@ -124,25 +126,80 @@ fun SetupScreen(
             .padding(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(Modifier.padding(horizontal = 4.dp)) {
+        Column(Modifier.padding(horizontal = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("royaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Gold, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(listOf(Royal.Gold, Royal.Elixir))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("RA", style = MaterialTheme.typography.titleMedium, color = Royal.Night)
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("CLASH ROYALE COMPANION", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
+                    Text("RoyaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                }
                 Pill("History", primary = false) { navigator.openHistory() }
             }
-            Text(
-                if (overlay != null) "Tap the crown bubble in a battle and royaleAssist reads the opponent's name off the screen and looks them up."
-                else if (capture != null) "Start the screen capture and the bubble, then tap the bubble's play button in a battle: royaleAssist reads the opponent's name off the screen and shows their decks over the game. You can also look up a name or scan a screenshot."
-                else "Look up an opponent by name, or scan a battle screenshot: the name and clan are read on the device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Royal.Mist,
-            )
+            Spacer(Modifier.height(2.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF393467), Color(0xFF202A43), Color(0xFF151A2B))))
+                    .border(1.dp, Royal.Gold.copy(alpha = 0.30f), RoundedCornerShape(26.dp))
+                    .padding(20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (overlay != null && status.running) "● BUBBLE ACTIVE" else if (overlay != null) "● BATTLE COMPANION"
+                        else if (capture != null) "● SCREEN SCAN" else "● PLAYER SEARCH",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Royal.Elixir,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        when (royaleApi.status) {
+                            RoyaleApiStatus.Verified -> "API READY"
+                            RoyaleApiStatus.NeedsVerification -> "VERIFY API"
+                            RoyaleApiStatus.Unknown -> "CHECKING API"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (royaleApi.status) {
+                            RoyaleApiStatus.Verified -> Royal.Elixir
+                            RoyaleApiStatus.NeedsVerification -> Royal.Danger
+                            RoyaleApiStatus.Unknown -> Royal.Mist
+                        },
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("Know every move.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    "Identify opponents. Confirm their profile. Explore the decks they actually play.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Royal.Mist,
+                )
+                Spacer(Modifier.height(17.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    HeroTag("SCAN")
+                    HeroTag("VERIFY")
+                    HeroTag("DECK HISTORY")
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            ChoiceChip("Home", selected = page == "Home") { page = "Home" }
+            ChoiceChip("Overlay", selected = page == "Overlay") { page = "Overlay" }
+            ChoiceChip("Advanced", selected = page == "Advanced") { page = "Advanced" }
         }
 
-        if (capture != null) CaptureSection(capture, prefs.decksToShow, navigator)
-
-        topContent?.invoke()
-
-        if (overlay != null) SectionCard("Permissions") {
+        if (page == "Home") {
+            if (capture != null) CaptureSection(capture, prefs.decksToShow, navigator)
+            topContent?.invoke()
+            if (overlay != null) QuickLookup(lookup, settings, navigator)
+            if (overlay != null) SectionCard("Permissions") {
             Step(
                 done = canOverlay,
                 title = "Show the bubble over other apps",
@@ -170,6 +227,8 @@ fun SetupScreen(
             )
         }
 
+        }
+        if (page == "Overlay") {
         SectionCard("Overlay") {
             if (overlay != null) SliderRow(
                 label = "Bubble opacity",
@@ -206,6 +265,11 @@ fun SetupScreen(
                 body = "Results stay until you close them.",
                 checked = prefs.alwaysPin,
             ) { on -> setOverlay { it.copy(alwaysPin = on) } }
+            if (overlay != null) SwitchRow(
+                title = "Auto-detect VS",
+                body = "While screen capture is active, watches for the Clash Royale VS intro and scans once per match. Uses occasional screen captures and OCR.",
+                checked = prefs.autoDetectVs,
+            ) { on -> setOverlay { it.copy(autoDetectVs = on) } }
             SwitchRow(
                 title = "Show only recent decks",
                 body = "The card shows the opponent's recent unique decks (card icons only) instead of stats. Pin it to see levels, when each deck was played, and the stats.",
@@ -258,6 +322,8 @@ fun SetupScreen(
             ) { on -> scope.launch { settings.setFullScreenFallback(on) } }
         }
 
+        }
+        if (page == "Advanced") {
         SectionCard("Lookup") {
             Text(
                 "Clash Royale API token (optional). With a token the card shows wins, losses and the deck from the official API, " +
@@ -378,6 +444,7 @@ fun SetupScreen(
             }
             }
         }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -472,6 +539,19 @@ private fun sizeLabel(scale: Float): String {
 }
 
 @Composable
+private fun HeroTag(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = Royal.Parchment,
+        modifier = Modifier.clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
 private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text,
@@ -491,9 +571,10 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Royal.Navy)
-            .padding(16.dp)
+            .border(1.dp, Royal.Slate.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+            .padding(17.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
         Spacer(Modifier.height(10.dp))

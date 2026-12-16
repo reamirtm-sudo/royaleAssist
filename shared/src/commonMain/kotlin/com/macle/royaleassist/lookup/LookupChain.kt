@@ -12,6 +12,7 @@ import com.macle.royaleassist.util.ConcurrentMap
 import com.macle.royaleassist.util.nowMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
@@ -42,7 +43,8 @@ enum class LookupOrigin {
  * all comparisons are case-insensitive and the exact search is only the cheap first try.
  *
  * Stats come from the official API when a token is configured, else from the RoyaleAPI profile
- * page, else just the search hit.
+ * page, else just the search hit. Recent decks are retrieved for every confirmed result; the
+ * display preference controls layout, not whether the data is loaded.
  */
 class LookupChain(
     private val http: HttpClients,
@@ -75,18 +77,20 @@ class LookupChain(
         fun sc(h: PlayerHit, n: String = name) = score(h, n, clan, noClan)
         /** Another candidate also has a matching name (then only an exact clan decides). */
         fun nameUnique(x: Scored) = candidates.values.none { it.hit.tag != x.hit.tag && it.nameSim >= STRONG_NAME_SIM }
-        fun strong(x: Scored) = isStrong(x, clan, noClan, nameUnique(x))
+        fun strong(x: Scored) = isStrong(x, clan, noClan, nameUnique(x), hint.nameConfidence)
         fun log(msg: String) { L.i("lookup: $msg"); log += msg }
     }
 
     private class Strategy(val id: String, val web: Boolean, val run: suspend (Ctx) -> List<PlayerHit>)
 
+    private data class StrategyAttempt(val hits: List<PlayerHit>, val failure: Exception? = null, val millis: Long = 0L)
+
     private val strategies = listOf(
         Strategy("L1 RoyaleAPI exact search", web = true) { ctx ->
-            searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = true))
+            searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = true), logCacheHit = false)
         },
         Strategy("L2 RoyaleAPI fuzzy search", web = true) { ctx ->
-            val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = false))
+            val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(ctx.name, exact = false), logCacheHit = false)
             if (rows.size < SEARCH_CAP) {
                 rows
             } else {
@@ -102,17 +106,16 @@ class LookupChain(
             }
         },
         Strategy("L2s RoyaleAPI search without symbols", web = true) { ctx ->
-            // OCR turns ⚡ ★ ❤ ™ into stray characters; the site also finds names with the symbols
-            // removed, and mixed Latin+CJK names when the scripts are separated by a space.
-            val out = mutableListOf<PlayerHit>()
-            // Small-caps digits ("williaMMelolo" for "williammelo10") are tried here too, before prefixes.
-            for (q in symbolVariants(ctx.name) + trailingDigitVariants(ctx.name).take(2)) {
-                val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(q, exact = false))
-                ctx.log("  without symbols '$q': ${rows.size} rows")
-                out += rows
-                if (rows.any { ctx.strong(ctx.sc(it)) }) break
+            // Search independent OCR-cleaned variants together instead of waiting for each response.
+            // Keep result order deterministic when candidates are scored by the outer chain.
+            val variants = (symbolVariants(ctx.name) + trailingDigitVariants(ctx.name).take(2)).distinct()
+            val responses = coroutineScope {
+                variants.map { q ->
+                    async { q to searchRows(ctx, RoyaleApiWeb.searchUrl(q, exact = false), logCacheHit = false) }
+                }.awaitAll()
             }
-            out
+            responses.forEach { (q, rows) -> ctx.log("  without symbols '$q': ${rows.size} rows") }
+            responses.flatMap { it.second }
         },
         Strategy("L2p RoyaleAPI prefix search", web = true) { ctx ->
             // RoyaleAPI matches word prefixes (not substrings), and long or misread names return
@@ -207,10 +210,10 @@ class LookupChain(
     )
 
     /** Search page rows, from the cache when fresh. */
-    private suspend fun searchRows(ctx: Ctx, url: String): List<PlayerHit> {
+    private suspend fun searchRows(ctx: Ctx, url: String, logCacheHit: Boolean = true): List<PlayerHit> {
         if (cache != null && !ctx.bypassCache) {
             cache.search(url, ctx.ttl, clock())?.let {
-                ctx.log("  cached search ${url.substringAfter("?")}: ${it.size} rows")
+                if (logCacheHit) ctx.log("  cached search ${url.substringAfter("?")}: ${it.size} rows")
                 return it
             }
         }
@@ -253,7 +256,11 @@ class LookupChain(
         }
 
         if (cache != null && !bypassCache) {
-            val hit = cache.byQuery(key)
+            val trustCachedIdentity = allowsAutomaticConfirmation(hint.nameConfidence)
+            val hit = if (trustCachedIdentity) cache.byQuery(key) else null
+            if (!trustCachedIdentity) {
+                ctx.log("query cache skipped: OCR confidence ${hint.nameConfidence} requires identity confirmation")
+            }
             if (hit != null && CachePolicy.isFresh(hit.entity.fetchedAt, clock(), ctx.ttl)) {
                 ctx.log("cache hit for '$key' -> #${hit.entity.tag} (fetched ${CachePolicy.age(hit.entity.fetchedAt, clock())}, no network)")
                 return fromCache(ctx, hit, "cache")
@@ -266,43 +273,104 @@ class LookupChain(
             return finish(ctx, Scored(PlayerHit(cleanName, tagNoHash(cleanName)), 1.0, 0.0, 1.0), "direct tag", emptyList(), strong = true)
         }
 
+        // The exact and fuzzy searches are independent network requests. Run them together,
+        // then process their results in the original order so candidate ranking stays deterministic.
+        val initialStarted = clock()
+        val initialAttempts = coroutineScope {
+            strategies.take(3).map { strategy ->
+                async {
+                    val started = clock()
+                    try {
+                        StrategyAttempt(strategy.run(ctx), millis = clock() - started)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        StrategyAttempt(emptyList(), e, clock() - started)
+                    }
+                }
+            }.awaitAll()
+        }
+        ctx.log("exact + fuzzy + symbol-normalized searches completed in ${clock() - initialStarted} ms")
+
         var bestFrom: String? = null
-        for (s in strategies) {
-            if (s.web && ctx.cloudflareBlocked) continue
-            val hits = try {
-                s.run(ctx)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: CloudflareBlockedException) {
-                ctx.cloudflareBlocked = true
-                ctx.log("${s.id}: blocked by Cloudflare (open the verifier once)")
-                emptyList()
-            } catch (e: Exception) {
-                ctx.log("${s.id}: failed: ${e.message}")
-                emptyList()
+        for ((index, strategy) in strategies.withIndex()) {
+            // The first three independent name searches have already completed in parallel.
+            // If OCR confidence is weak, return the candidates from those searches for manual
+            // confirmation rather than spending seconds on increasingly broad guesses.
+            if (index == initialAttempts.size &&
+                ctx.hint.nameConfidence != null &&
+                ctx.hint.nameConfidence < MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH
+            ) {
+                val best = ctx.candidates.values.maxByOrNull { it.score }
+                if (best != null && best.nameSim >= MIN_NAME_SIM) {
+                    ctx.log("OCR confidence ${ctx.hint.nameConfidence} is below the auto-confirm threshold; asking the user to confirm the candidate")
+                    return finish(
+                        ctx, best, "OCR confidence gate", alternatives(ctx, best), strong = false,
+                        note = "The detected name was uncertain. Confirm the player before loading decks.",
+                    )
+                }
+                ctx.log("OCR confidence ${ctx.hint.nameConfidence} is below the auto-confirm threshold; stopping broad searches")
+                return LookupResult(
+                    query = cleanName,
+                    clanQuery = cleanClan,
+                    hit = null,
+                    strategy = "OCR confidence gate",
+                    confidence = 0.0,
+                    stats = null,
+                    needsVerification = ctx.cloudflareBlocked,
+                    hint = hint,
+                    log = ctx.log,
+                    error = "The detected name is uncertain. Tap the name line in the scan details to correct it.",
+                )
             }
-            if (hits.isEmpty()) { ctx.log("${s.id}: no candidates"); continue }
+
+            if (index >= initialAttempts.size && strategy.web && ctx.cloudflareBlocked) continue
+            val attempt = if (index < initialAttempts.size) {
+                initialAttempts[index]
+            } else {
+                val started = clock()
+                try {
+                    StrategyAttempt(strategy.run(ctx), millis = clock() - started)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    StrategyAttempt(emptyList(), e, clock() - started)
+                }
+            }
+            ctx.log("${strategy.id}: completed in ${attempt.millis} ms")
+            val failure = attempt.failure
+            if (failure is CloudflareBlockedException) {
+                ctx.cloudflareBlocked = true
+                ctx.log("${strategy.id}: blocked by Cloudflare (open the verifier once)")
+            } else if (failure != null) {
+                ctx.log("${strategy.id}: failed: ${failure.message}")
+            }
+            val hits = if (failure == null) attempt.hits else emptyList()
+            if (hits.isEmpty()) {
+                ctx.log("${strategy.id}: no candidates")
+                continue
+            }
             val scored = hits.map { ctx.sc(it) }
             val prevBest = ctx.candidates.values.maxByOrNull { it.score }
-            for (c in scored) {
-                val old = ctx.candidates[c.hit.tag]
-                if (old == null || c.score > old.score) ctx.candidates[c.hit.tag] = c
+            for (candidate in scored) {
+                val old = ctx.candidates[candidate.hit.tag]
+                if (old == null || candidate.score > old.score) ctx.candidates[candidate.hit.tag] = candidate
             }
             val top = scored.maxBy { it.score }
-            ctx.log("${s.id}: ${hits.size} candidates, best ${describe(top)}")
-            if (prevBest == null || top.score > prevBest.score) bestFrom = s.id
-            // The game draws lowercase as small caps, so the case-sensitive exact search alone never
-            // decides: its rows are pooled with the case-insensitive search first.
-            if (s.id.startsWith("L1")) continue
+            ctx.log("${strategy.id}: ${hits.size} candidates, best ${describe(top)}")
+            if (prevBest == null || top.score > prevBest.score) bestFrom = strategy.id
+            // The game's case-sensitive exact search alone never decides; pool it with fuzzy rows.
+            if (strategy.id.startsWith("L1")) continue
             val strongs = ctx.candidates.values.filter { ctx.strong(it) }
-            if (strongs.isNotEmpty()) return decide(ctx, strongs, s.id)
+            if (strongs.isNotEmpty()) return decide(ctx, strongs, strategy.id)
         }
         val best0 = ctx.candidates.values.maxByOrNull { it.score }
         if (best0 != null && best0.nameSim >= MIN_NAME_SIM) {
             ctx.log("no strong match; using best weak candidate ${describe(best0)}")
-            val best = weakTieByRecency(ctx, best0)
+            val best = best0
+            ctx.log("weak match: skipping recency/profile requests; identity is not confirmed")
             val note = if (ctx.noClan && !best.hit.clanName.isNullOrBlank()) {
-                "The opponent showed No Clan; this player is in ${best.hit.clanName}."
+                "The opponent showed No Clan; this candidate is in ${best.hit.clanName}."
             } else null
             return finish(ctx, best, bestFrom ?: "best weak candidate", alternatives(ctx, best), strong = false, note = note)
         }
@@ -417,6 +485,36 @@ class LookupChain(
      * else the royaleapi.com battles page; at most [RECENCY_CONCURRENCY] requests at a time. The
      * parsed battles are kept in [Ctx.battles] so the chosen player's decks need no second fetch.
      */
+    /**
+     * The official battle log can contain only one unique deck across recent entries. When fewer
+     * than MAX_DECKS are available, supplement them from RoyaleAPI's Decks tab. A failed
+     * supplement never discards decks already found in the battle log.
+     */
+    private suspend fun supplementFromDecksTab(
+        ctx: Ctx,
+        tag: String,
+        battles: List<LastBattle>,
+        current: List<com.macle.royaleassist.lookup.RecentDeck>,
+    ): List<com.macle.royaleassist.lookup.RecentDeck> {
+        if (battles.isEmpty() || current.size >= MAX_DECKS) return current
+        val tab = try {
+            BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudflareBlockedException) {
+            ctx.cloudflareBlocked = true
+            ctx.log("battle: deck supplement needs RoyaleAPI verification")
+            emptyList()
+        } catch (e: Exception) {
+            ctx.log("battle: deck supplement failed: ${e.message}")
+            emptyList()
+        }
+        if (tab.isEmpty()) return current
+        val merged = BattleLog.uniqueDecks(battles, MAX_DECKS, tab)
+        ctx.log("battle: deck tab supplemented ${(merged.size - current.size).coerceAtLeast(0)} decks")
+        return merged
+    }
+
     private suspend fun lastBattleTimes(ctx: Ctx, cands: List<Scored>): Map<String, Long?> {
         if (ctx.token == null && ctx.cloudflareBlocked) return emptyMap()
         val gate = Semaphore(RECENCY_CONCURRENCY)
@@ -534,6 +632,26 @@ class LookupChain(
         ctx: Ctx, found: Scored, strategy: String, alternatives: List<PlayerHit>, strong: Boolean, note: String? = null,
     ): LookupResult {
         ctx.log("$strategy: picked ${describe(found)}")
+        if (!strong) {
+            val candidates = (listOf(found.hit) + alternatives).distinctBy { it.tag }.take(5)
+            ctx.log("unverified candidate: no profile or deck request, no result cache write")
+            return LookupResult(
+                query = ctx.name,
+                clanQuery = ctx.clan,
+                hit = found.hit,
+                strategy = strategy,
+                confidence = found.score,
+                stats = null,
+                alternatives = candidates,
+                needsVerification = ctx.cloudflareBlocked,
+                strongMatch = false,
+                hint = ctx.hint,
+                note = note,
+                fetchedAt = clock(),
+                log = ctx.log,
+                error = "Could not confidently identify this player. Check the detected name and clan, then scan again.",
+            )
+        }
         // The search found a player whose stats are already cached (e.g. a different OCR reading).
         if (cache != null && !ctx.bypassCache) {
             val c = cache.byTag(found.hit.tag)
@@ -587,16 +705,8 @@ class LookupChain(
      */
     private suspend fun fetchDecks(ctx: Ctx, tag: String): Result<DeckInfo> {
         ctx.battles[tag]?.takeIf { it.isNotEmpty() }?.let { battles ->
-            var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
-            if (decks.size < MAX_DECKS && battles.first().source.startsWith("royaleapi")) {
-                try {
-                    decks = BattleLog.uniqueDecks(battles, MAX_DECKS, BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag))))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ctx.log("battle: decks tab failed: ${e.message}")
-                }
-            }
+            val fromBattles = BattleLog.uniqueDecks(battles, MAX_DECKS)
+            val decks = supplementFromDecksTab(ctx, tag, battles, fromBattles)
             ctx.log("battle: reused the ${battles.size} battles read for the recency check (${decks.size} unique decks)")
             return Result.success(DeckInfo(battles.first(), decks))
         }
@@ -604,7 +714,8 @@ class LookupChain(
             try {
                 val battles = BattleLog.fromApiAll(api.battleLog(tag, token), tag)
                 if (battles.isNotEmpty()) {
-                    val decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                    val fromBattles = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                    val decks = supplementFromDecksTab(ctx, tag, battles, fromBattles)
                     ctx.log("battle: official API ok (${battles.size} battles, ${decks.size} unique decks)")
                     return Result.success(DeckInfo(battles.first(), decks))
                 }
@@ -616,25 +727,40 @@ class LookupChain(
             }
         }
         return try {
-            val battles = BattleLog.parseRoyaleApiBattles(http.getHtml(RoyaleApiWeb.battlesUrl(tag)), tag)
-            if (battles.isEmpty()) {
-                ctx.log("battle: no battles on royaleapi.com")
-                return Result.failure(IllegalStateException("No recent battles found"))
-            }
-            var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
-            if (decks.size < MAX_DECKS) {
-                try {
-                    val tab = BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag)))
+            // Start the optional Decks-tab request while the battle log is loading. If the battle
+            // log already contains enough unique decks, cancel the extra request and don't wait for it.
+            coroutineScope {
+                val tabTask = async {
+                    try {
+                        Result.success(BattleLog.parseRoyaleApiDecksTab(http.getHtml(RoyaleApiWeb.decksUrl(tag))))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure<List<BattleLog.TabDeck>>(e)
+                    }
+                }
+                val battles = BattleLog.parseRoyaleApiBattles(http.getHtml(RoyaleApiWeb.battlesUrl(tag)), tag)
+                if (battles.isEmpty()) {
+                    tabTask.cancel()
+                    ctx.log("battle: no battles on royaleapi.com")
+                    return@coroutineScope Result.failure(IllegalStateException("No recent battles found"))
+                }
+                var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                if (decks.size < MAX_DECKS) {
+                    val tabResult = tabTask.await()
+                    val tab = tabResult.getOrElse { error ->
+                        if (error is CloudflareBlockedException) ctx.cloudflareBlocked = true
+                        ctx.log("battle: decks tab failed: ${error.message}")
+                        emptyList()
+                    }
                     decks = BattleLog.uniqueDecks(battles, MAX_DECKS, tab)
                     ctx.log("battle: decks tab added ${tab.size} decks")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ctx.log("battle: decks tab failed: ${e.message}")
+                } else {
+                    tabTask.cancel()
                 }
+                ctx.log("battle: royaleapi.com battles ok (${battles.size} battles, ${decks.size} unique decks, newest ${battles.first().mode})")
+                Result.success(DeckInfo(battles.first(), decks))
             }
-            ctx.log("battle: royaleapi.com battles ok (${battles.size} battles, ${decks.size} unique decks, newest ${battles.first().mode})")
-            Result.success(DeckInfo(battles.first(), decks))
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudflareBlockedException) {
@@ -682,14 +808,10 @@ class LookupChain(
 
     companion object {
         /**
-         * Whether a lookup fetches the battle log for the recent decks: always for a lookup the user
-         * started in the app ([LookupOrigin.App]), which shows them on a pinned card; for the overlay
-         * only with the "Show only recent decks" setting ([deckOnlySetting]).
+         * Deck retrieval is independent of presentation. Both compact-deck and stats layouts
+         * need the same player data so switching the display setting never suppresses a lookup.
          */
-        fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = when (origin) {
-            LookupOrigin.App -> true
-            LookupOrigin.Overlay -> deckOnlySetting
-        }
+        fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = true
 
         const val MAX_DECKS = 3
         /** Candidates within this score of the best are treated as tied. */
@@ -728,8 +850,12 @@ class LookupChain(
         const val TROPHY_TOLERANCE = 30
         const val FALLBACK_SOURCE = "search result only"
         const val STRONG_NAME_SIM = 0.85
+        /** Name-only matches need near-exact OCR similarity because there is no clan to corroborate them. */
+        const val STRONG_NAME_ONLY_SIM = 0.92
         const val STRONG_CLAN_SIM = 0.75
         const val STRONG_EXACT_CLAN = 0.95
+        /** Below this OCR confidence, ask the user to confirm the detected text before showing decks. */
+        const val MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH = 0.45f
         /** Short (<= 4 characters) or emoji-decorated names: the name search is hopeless, check many clans. */
         const val MAX_CLAN_PAGES_WIDE = 20
         const val CLAN_PAGE_CONCURRENCY = 4
@@ -836,12 +962,27 @@ class LookupChain(
             return base.copy(clanSim = cs, score = base.nameSim * 0.6 + cs * 0.4)
         }
 
-        fun isStrong(s: Scored, clan: String?, noClan: Boolean, nameUnique: Boolean = false): Boolean = when {
-            noClan && clan == null -> s.nameSim >= STRONG_NAME_SIM && s.clanSim >= 1.0
-            clan == null -> s.nameSim >= STRONG_NAME_SIM
-            // A known clan must match exactly unless no other candidate has this name.
-            else -> s.nameSim >= STRONG_NAME_SIM && (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM)
+        fun isStrong(
+            s: Scored,
+            clan: String?,
+            noClan: Boolean,
+            nameUnique: Boolean = false,
+            ocrConfidence: Float? = null,
+        ): Boolean {
+            val identityMatches = when {
+                noClan && clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM && s.clanSim >= 1.0
+                clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM
+                // A known clan must match exactly unless no other candidate has this name.
+                else -> s.nameSim >= STRONG_NAME_SIM &&
+                    (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM)
+            }
+            // Weak OCR must not silently turn a plausible spelling into a confirmed identity.
+            // A user-selected text line and typed lookups have null confidence and keep the normal path.
+            return identityMatches && allowsAutomaticConfirmation(ocrConfidence)
         }
+
+        fun allowsAutomaticConfirmation(ocrConfidence: Float?): Boolean =
+            ocrConfidence == null || ocrConfidence >= MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH
 
         fun score(hit: PlayerHit, name: String, clan: String?): Scored {
             // Also try without a possible junk first letter from the clan badge, at a small penalty.
@@ -855,7 +996,8 @@ class LookupChain(
         }
 
         fun isStrong(s: Scored, clan: String?) =
-            s.nameSim >= STRONG_NAME_SIM && (clan == null || s.clanSim >= STRONG_CLAN_SIM)
+            s.nameSim >= (if (clan == null) STRONG_NAME_ONLY_SIM else STRONG_NAME_SIM) &&
+                (clan == null || s.clanSim >= STRONG_CLAN_SIM)
 
         /** Best candidate among [rows] for a name/clan; used by tests and the chain. */
         fun best(rows: List<PlayerHit>, name: String, clan: String?): Scored? =

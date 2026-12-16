@@ -31,11 +31,16 @@ import com.macle.royaleassist.capture.ConsentActivity
 import com.macle.royaleassist.capture.ScreenCapturer
 import com.macle.royaleassist.lookup.VerifyActivity
 import com.macle.royaleassist.lookup.RoyaleApiHealth
+import com.macle.royaleassist.lookup.PlayerHit
+import com.macle.royaleassist.lookup.ScreenHint
+import com.macle.royaleassist.lookup.LookupOrigin
 import com.macle.royaleassist.lookup.RoyaleApiWeb
 import android.net.Uri
 import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.NamePicker
+import com.macle.royaleassist.ocr.NamePick
 import com.macle.royaleassist.ocr.OcrLine
+import com.macle.royaleassist.ocr.VsScreenDetector
 import com.macle.royaleassist.image.toArgbImage
 import com.macle.royaleassist.settings.OverlayPrefs
 import com.macle.royaleassist.ui.OverlayStatus
@@ -104,6 +109,7 @@ class OverlayService : Service() {
     private var job: Job? = null
     private var hideJob: Job? = null
     private var previewJob: Job? = null
+    private var vsMonitorJob: Job? = null
     private var pendingCapture = false
     /** Fingerprints of the last scanned screen, so a manual correction can update its cache entry. */
     private var lastScreenKeys: com.macle.royaleassist.cache.ScreenCache.Keys? = null
@@ -117,6 +123,8 @@ class OverlayService : Service() {
         capturer.onStopped = {
             scope.launch {
                 _status.update { it.copy(capturing = false) }
+                vsMonitorJob?.cancel()
+                vsMonitorJob = null
                 goForeground(withProjection = false)
             }
         }
@@ -128,6 +136,7 @@ class OverlayService : Service() {
                 prefs.value = p
                 if (old.scale != p.scale) { clampBubble(); positionPanel() }
                 if (p.alwaysPin && panelRoot != null) pinPanel()
+                syncVsMonitor()
             }
         }
         addBubble()
@@ -139,10 +148,20 @@ class OverlayService : Service() {
             }
         }
         scope.launch {
-            // Re-run the lookup automatically after the user passed the RoyaleAPI check.
+            // Re-run only a known selection after the user passed the RoyaleAPI check.
             VerifyActivity.verified.drop(1).collect {
-                val s = panel.value
-                if (s is PanelState.Result) s.pick.name?.let { pickLine(it, s.lines) }
+                when (val current = panel.value) {
+                    is PanelState.Result -> current.result?.hit?.let(::pickCandidate)
+                        ?: current.pick.name?.let { pickLine(it, current.lines) }
+                    is PanelState.NotFound -> {
+                        val onlyChoice = current.candidates.singleOrNull()
+                        if (onlyChoice != null) pickCandidate(onlyChoice)
+                        else if (current.candidates.isEmpty()) {
+                            current.pick?.name?.let { pickLine(it, current.lines) }
+                        }
+                    }
+                    PanelState.Hidden -> Unit
+                }
             }
         }
         L.i("service: created")
@@ -180,7 +199,9 @@ class OverlayService : Service() {
         if (pendingCapture) {
             pendingCapture = false
             // Let the consent dialog disappear before grabbing the screen.
-            scope.launch { delay(600); onBubbleTap() }
+            scope.launch { delay(600); onBubbleTap(); syncVsMonitor() }
+        } else {
+            syncVsMonitor()
         }
     }
 
@@ -200,8 +221,11 @@ class OverlayService : Service() {
             .setSmallIcon(R.drawable.ic_bubble)
             .setContentTitle("royaleAssist is running")
             .setContentText(
-                if (RoyaleApiHealth.shared.state.value.needsVerification) "RoyaleAPI needs verification. Open royaleAssist."
-                else "Tap the crown bubble in a battle. Long-press it to set the scan region.",
+                when {
+                    RoyaleApiHealth.shared.state.value.needsVerification -> "RoyaleAPI needs verification. Open royaleAssist."
+                    prefs.value.autoDetectVs -> "Watching for the Clash Royale VS screen. Tap the bubble to scan manually."
+                    else -> "Tap the crown bubble in a battle. Long-press it to set the scan region."
+                },
             )
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
@@ -324,6 +348,7 @@ class OverlayService : Service() {
                     onRetry = { onBubbleTap() },
                     onPickLine = { line -> pickLine(line, panel.value.linesOrEmpty) },
                     onVerify = { openVerifier() },
+                    onPickCandidate = { candidate -> pickCandidate(candidate) },
                     alpha = p.panelAlpha,
                     deckOnly = p.deckOnly,
                     decksToShow = p.decksToShow,
@@ -516,8 +541,76 @@ class OverlayService : Service() {
     }
 
     private fun openVerifier() {
-        val q = (panel.value as? PanelState.Result)?.pick?.name?.text
+        val q = when (val current = panel.value) {
+            is PanelState.Result -> current.result?.hit?.tag?.let { "#$it" } ?: current.pick.name?.text
+            is PanelState.NotFound -> current.candidates.singleOrNull()?.tag?.let { "#$it" } ?: current.pick?.name?.text
+            PanelState.Hidden -> null
+        }
         startActivity(VerifyActivity.intent(this, q))
+    }
+
+    /** Starts a low-frequency, opt-in VS watcher after Android screen-capture consent. */
+    private fun syncVsMonitor() {
+        if (!prefs.value.autoDetectVs || !capturer.isActive) {
+            vsMonitorJob?.cancel()
+            vsMonitorJob = null
+            return
+        }
+        if (vsMonitorJob?.isActive == true) return
+        vsMonitorJob = scope.launch {
+            var wasVsScreen = false
+            var consecutiveNonVsSamples = 0
+            while (capturer.isActive && prefs.value.autoDetectVs) {
+                // Do not inspect royaleAssist screens, scan regions being edited, or compete with
+                // a full lookup already in progress.
+                if (app.ownScreensResumed == 0 && !busy.value && job?.isActive != true && regionRoot == null) {
+                    val frame = try {
+                        capturer.capture {
+                            setOverlaysVisible(false)
+                            awaitFrame(); awaitFrame()
+                            delay(40)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        L.w("auto-vs: screen sample failed: ${e.message}")
+                        null
+                    } finally {
+                        setOverlaysVisible(true)
+                    }
+                    if (frame != null) {
+                        try {
+                            // Latin-only OCR is the cheap probe. Full multilingual OCR and the
+                            // RoyaleAPI lookup run only after the central VS marker is detected.
+                            val lines = withContext(Dispatchers.Default) {
+                                app.ocr.recognizeRaw(frame, 1f, setOf("latin"))["latin"].orEmpty()
+                            }
+                            val isVsScreen = VsScreenDetector.isVsScreen(lines, frame.width, frame.height)
+                            if (isVsScreen) {
+                                consecutiveNonVsSamples = 0
+                                if (!wasVsScreen) {
+                                    wasVsScreen = true
+                                    L.i("auto-vs: VS intro detected; starting opponent scan")
+                                    onBubbleTap()
+                                }
+                            } else {
+                                // A single missed OCR frame must not re-arm the same intro.
+                                consecutiveNonVsSamples++
+                                if (consecutiveNonVsSamples >= 2) wasVsScreen = false
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            L.w("auto-vs: OCR probe failed: ${e.message}")
+                        } finally {
+                            frame.recycle()
+                        }
+                    }
+                }
+                delay(AUTO_VS_POLL_MS)
+            }
+        }
+        L.i("auto-vs: watcher started")
     }
 
     private fun onBubbleTap() {
@@ -572,9 +665,11 @@ class OverlayService : Service() {
                 null
             }
             val tHash = System.currentTimeMillis() - tHash0
-            if (hit != null) {
+            if (hit != null && hit.result.strongMatch && hit.result.stats != null) {
                 showScreenHit(bmp, region, hit, tCapture, tHash, System.currentTimeMillis() - t0, save, keepPinned)
                 return
+            } else if (hit != null) {
+                L.w("service: ignored unverified screenshot-cache entry for #${hit.entity.tag}; running OCR again")
             }
             val fallback = app.settings.fullScreenFallback.first()
             val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback) }
@@ -586,25 +681,54 @@ class OverlayService : Service() {
             }
             val tLookup0 = System.currentTimeMillis()
             val result = app.analyzer.lookupPick(ocr.pick)
+            val lookupMillis = System.currentTimeMillis() - tLookup0
             val total = System.currentTimeMillis() - t0
-            L.i("service: scan done in $total ms (ocr ${ocr.millis} ms, ${ocr.mode}${if (ocr.expanded) ", region grown" else ""})")
+            L.i(
+                "service: scan done in $total ms " +
+                    "(capture $tCapture, screen cache $tHash, OCR ${ocr.millis}, lookup $lookupMillis; " +
+                    "${ocr.mode}${if (ocr.expanded) ", region grown" else ""})"
+            )
             // Remember this screen for an instant answer on the next tap.
-            val keys = if (result?.stats != null) withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) } else null
+            // Keep the current screenshot key in memory even when identity is ambiguous.
+            // It is written to the persistent cache only after a strong match or user selection.
+            val keys = withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) }
             lastScreenKeys = keys
-            if (keys != null && result != null) app.appScope.launch { runCatching { app.screenCache.put(keys, result) }.onFailure { L.w("service: screen cache put failed: ${it.message}") } }
+            if (keys != null && result?.stats != null && result.strongMatch) {
+                app.appScope.launch {
+                    runCatching { app.screenCache.put(keys, result) }
+                        .onFailure { L.w("service: screen cache put failed: ${it.message}") }
+                }
+            }
             if (save) {
                 val timings = mapOf("capture" to tCapture, "screenHash" to tHash, "ocr" to ocr.millis, "lookup" to System.currentTimeMillis() - tLookup0, "total" to total)
                 val screen = mapOf(
                     "hit" to "false",
-                    "stored" to (keys != null && result?.stats != null).toString(),
+                    "stored" to (keys != null && result?.stats != null && result.strongMatch).toString(),
                 )
                 app.appScope.launch { app.recorder.record(bmp, region, ocr, result, timings, screenCache = screen) }
             }
-            val found = result?.stats != null
+            val found = result?.stats != null && result.strongMatch
+            val possible = result
+                ?.takeIf { !it.strongMatch && it.stats == null }
+                ?.let { (listOfNotNull(it.hit) + it.alternatives).distinctBy { hit -> hit.tag }.take(4) }
+                .orEmpty()
+            val failureMessage = result?.let { r ->
+                if (possible.isNotEmpty()) "Player identity is not confirmed. Select the opponent from the possible matches, or correct the detected name below."
+                else r.error
+            } ?: "Player not found"
             showPanel(
                 if (found) PanelState.Result(ocr.lines, ocr.pick, result)
-                else PanelState.NotFound(result?.error ?: "Player not found", ocr.lines, ocr.pick),
-                pinRequested = keepPinned,
+                else PanelState.NotFound(
+                    failureMessage,
+                    ocr.lines,
+                    ocr.pick,
+                    possible,
+                    needsVerification = result?.needsVerification == true,
+                ),
+                // Keep a confirmed opponent deck visible over the game. A result that did
+                // not pass the strong identity check remains transient so an uncertain match
+                // cannot become a persistent overlay.
+                pinRequested = keepPinned || found,
             )
         } catch (e: CancellationException) {
             throw e
@@ -637,7 +761,7 @@ class OverlayService : Service() {
             log = listOf(why) + hit.result.log,
         )
         lastScreenKeys = com.macle.royaleassist.cache.ScreenCache.keyOf(e)?.let { com.macle.royaleassist.cache.ScreenCache.Keys(it, e.nameText, e.clanText) }
-        showPanel(PanelState.Result(listOfNotNull(nameLine, clanLine), pick, result), pinRequested = keepPinned)
+        showPanel(PanelState.Result(listOfNotNull(nameLine, clanLine), pick, result), pinRequested = keepPinned || result.strongMatch)
         app.appScope.launch { runCatching { app.cache.touch(e.tag, System.currentTimeMillis(), com.macle.royaleassist.cache.PlayerEntity.VIA_SCREENSHOT) } }
         if (save) {
             val timings = mapOf("capture" to tCapture, "screenHash" to tHash, "total" to total)
@@ -659,7 +783,7 @@ class OverlayService : Service() {
     /** A manual correction (picked line, refresh) becomes the answer for the last scanned screen. */
     private fun rememberForLastScreen(r: com.macle.royaleassist.lookup.LookupResult) {
         val keys = lastScreenKeys ?: return
-        if (r.stats == null) return
+        if (r.stats == null || !r.strongMatch) return
         app.appScope.launch { runCatching { app.screenCache.put(keys, r) } }
     }
 
@@ -685,8 +809,45 @@ class OverlayService : Service() {
                 val r = cur.result?.let { app.lookup.refresh(it) } ?: app.lookup.refresh(tag)
                 rememberForLastScreen(r)
                 showPanel(
-                    if (r.stats != null) PanelState.Result(cur.lines, cur.pick, r)
-                    else PanelState.NotFound(r.error ?: "Refresh failed", cur.lines, cur.pick),
+                    if (r.stats != null && r.strongMatch) PanelState.Result(cur.lines, cur.pick, r)
+                    else PanelState.NotFound(
+                        r.error ?: "Refresh failed",
+                        cur.lines,
+                        cur.pick,
+                        needsVerification = r.needsVerification,
+                    ),
+                    pinRequested = true,
+                )
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun pickCandidate(candidate: PlayerHit) {
+        cancelJob()
+        val previous = panel.value
+        val lines = previous.linesOrEmpty
+        val pick = when (previous) {
+            is PanelState.NotFound -> previous.pick
+            is PanelState.Result -> previous.pick
+            PanelState.Hidden -> null
+        } ?: NamePick(null, null)
+        L.i("service: user selected candidate #${candidate.tag} (${candidate.name})")
+        job = scope.launch {
+            busy.value = true
+            try {
+                val result = app.lookup.lookup("#${candidate.tag}", ScreenHint(), origin = LookupOrigin.Overlay)
+                result.takeIf { it.stats != null && it.strongMatch }?.let(::rememberForLastScreen)
+                showPanel(
+                    if (result.stats != null && result.strongMatch) PanelState.Result(lines, pick, result)
+                    else PanelState.NotFound(
+                        result.error ?: "Could not load this player's profile. Try again or verify RoyaleAPI.",
+                        lines,
+                        pick,
+                        candidates = listOf(candidate),
+                        needsVerification = result.needsVerification,
+                    ),
                     pinRequested = true,
                 )
             } finally {
@@ -703,11 +864,22 @@ class OverlayService : Service() {
             busy.value = true
             try {
                 val result = app.analyzer.lookupPick(pick)
-                // The user chose this line by hand: that is a confirmed answer for the screen.
-                result?.let { rememberForLastScreen(it.copy(strongMatch = true)) }
+                // A manual OCR correction is not player verification; cache only a strong identity.
+                result?.let(::rememberForLastScreen)
+                val found = result?.stats != null && result.strongMatch
+                val possible = result
+                    ?.takeIf { it.stats == null && !it.strongMatch }
+                    ?.let { (listOfNotNull(it.hit) + it.alternatives).distinctBy { hit -> hit.tag }.take(4) }
+                    .orEmpty()
                 showPanel(
-                    if (result?.stats != null) PanelState.Result(lines, pick, result)
-                    else PanelState.NotFound(result?.error ?: "Player not found", lines, pick),
+                    if (found) PanelState.Result(lines, pick, result)
+                    else PanelState.NotFound(
+                        result?.error ?: "Could not confidently identify this player. Check the clan and scan again.",
+                        lines,
+                        pick,
+                        possible,
+                        result?.needsVerification == true,
+                    ),
                     pinRequested = true,
                 )
             } finally {
@@ -743,6 +915,7 @@ class OverlayService : Service() {
         const val EXTRA_RESULT_DATA = "resultData"
         const val AUTO_HIDE_MS = 10_000L
         const val REGION_FLASH_MS = 2_500L
+        private const val AUTO_VS_POLL_MS = 900L
         private const val CHANNEL = "overlay"
         private const val NOTIF_ID = 7
 

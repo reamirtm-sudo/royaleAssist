@@ -23,8 +23,9 @@ import kotlinx.coroutines.tasks.await
 
 /**
  * On-device OCR with ML Kit text recognition v2 (unbundled; models come from Play services).
- * All five script recognizers run concurrently on the same image and their lines are merged
- * by [LineMerger].
+ *
+ * Normal Latin-script names use a conservative one-model fast path. If the name/clan evidence is
+ * incomplete or uncertain, all four additional script recognizers run and their results are merged.
  */
 class OcrEngine : TextRecognizerBackend {
     private val recognizers: List<Pair<String, TextRecognizer>> by lazy {
@@ -53,17 +54,43 @@ class OcrEngine : TextRecognizerBackend {
     /** Merged lines plus what each recognizer read (kept for the debug scan JSON). */
     typealias Recognized = RecognizedText
 
-    /**
-     * Runs every recognizer on [bitmap] and returns merged lines. Boxes are divided by [scale] so
-     * they are in the coordinates of the image before preprocessing.
-     */
+    /** Runs all script recognizers on a standalone bitmap (used by the debug tools). */
     suspend fun recognize(bitmap: Bitmap, scale: Float = 1f): List<OcrLine> = recognizeDetailed(bitmap, scale).merged
 
-    override suspend fun recognizeDetailed(image: ArgbImage, scale: Float): Recognized = recognizeDetailed(image.toBitmap(), scale)
+    /**
+     * First try Latin. The fast path is accepted only when the detected player name is warm,
+     * confidently Latin, and accompanied by a readable Latin clan. Otherwise preserve full
+     * multilingual coverage by running every remaining recognizer.
+     */
+    override suspend fun recognizeDetailed(image: ArgbImage, scale: Float): Recognized {
+        val started = System.currentTimeMillis()
+        val bitmap = image.toBitmap()
+        val latinRaw = recognizeRaw(bitmap, scale, setOf("latin"))
+        val latinLines = latinRaw["latin"].orEmpty().map { line ->
+            line.copy(warmth = ColorStats.warmFraction(image, line.box))
+        }
+
+        if (OcrRouting.canUseLatinFastPath(latinLines)) {
+            val merged = LineMerger.merge(latinLines)
+            L.i("ocr: Latin fast path, ${latinLines.size} lines -> ${merged.size} in ${System.currentTimeMillis() - started} ms")
+            return Recognized(merged, mapOf("latin" to latinLines))
+        }
+
+        val secondaryRaw = recognizeRaw(bitmap, scale, SECONDARY_SOURCES)
+        val raw = latinRaw + secondaryRaw
+        val warmedRaw = raw.mapValues { (_, lines) ->
+            lines.map { line -> line.copy(warmth = ColorStats.warmFraction(image, line.box)) }
+        }
+        val all = warmedRaw.values.flatten()
+        val merged = LineMerger.merge(all)
+        L.i("ocr: multilingual fallback, ${all.size} raw lines -> ${merged.size} merged in ${System.currentTimeMillis() - started} ms (${bitmap.width}x${bitmap.height})")
+        return Recognized(merged, warmedRaw)
+    }
 
     override suspend fun recognizeRaw(image: ArgbImage, scale: Float, sources: Set<String>?): Map<String, List<OcrLine>> =
         recognizeRaw(image.toBitmap(), scale, sources)
 
+    /** Full recognizer run for the debug tools and direct bitmap callers. */
     suspend fun recognizeDetailed(bitmap: Bitmap, scale: Float): Recognized {
         val t0 = System.currentTimeMillis()
         val raw = recognizeRaw(bitmap, scale)
@@ -91,5 +118,9 @@ class OcrEngine : TextRecognizerBackend {
                 }
             }
         }.awaitAll().toMap()
+    }
+
+    companion object {
+        private val SECONDARY_SOURCES = setOf("chinese", "japanese", "korean", "devanagari")
     }
 }

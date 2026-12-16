@@ -16,8 +16,17 @@ data class NamePick(
     val trophies: Int? = null,
     /** Emoji or symbols around the name that OCR skipped (see [NamePicker.isDecorated]). */
     val decorated: Boolean = false,
+    /** True when a user explicitly chose this text line from the OCR result. */
+    val nameSelectedManually: Boolean = false,
 ) {
-    fun hint() = com.macle.royaleassist.lookup.ScreenHint(clan?.text, noClan && clan == null, league, trophies, decorated)
+    fun hint() = com.macle.royaleassist.lookup.ScreenHint(
+        clan = clan?.text,
+        noClan = noClan && clan == null,
+        league = league,
+        trophies = trophies,
+        decorated = decorated,
+        nameConfidence = if (nameSelectedManually) null else name?.confidence,
+    )
 }
 
 /**
@@ -39,7 +48,7 @@ object NamePicker {
 
     private val LABELS = listOf(
         // "League 5", also with a stray leading character from the badge ("MLeague 5", "|League5").
-        Regex("^[^a-z0-9]*[a-z]?[^a-z0-9]*lea[gq]ue\\s*\\d+\\W*$", RegexOption.IGNORE_CASE),
+        Regex("^[^a-z0-9]*[a-z]?\\s*lea[gq]ue\\s*\\d+\\W*$", RegexOption.IGNORE_CASE),
         Regex("^time\\s*left\\W*$", RegexOption.IGNORE_CASE),
         Regex("^next\\W*$", RegexOption.IGNORE_CASE),
         Regex("^max\\W*\\d*$", RegexOption.IGNORE_CASE),
@@ -133,7 +142,10 @@ object NamePicker {
         val slot = clanFor(name, clanCandidates(lines, null) + lines.filter { ClanText.isNoClanPlaceholder(it.text) })
         val noClan = slot != null && ClanText.isNoClanPlaceholder(slot.text)
         val (league, trophies) = rankInfo(name, lines)
-        return NamePick(name, slot?.takeUnless { noClan }, "chosen by the user", noClan, league, trophies)
+        return NamePick(
+            name, slot?.takeUnless { noClan }, "chosen by the user", noClan, league, trophies,
+            nameSelectedManually = true,
+        )
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.macle.royaleassist.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,10 +62,21 @@ fun HistoryScreen(cache: LookupCache, lookup: LookupChain, navigator: AppNavigat
     val now = remember(rows) { nowMillis() }
 
     Column(Modifier.fillMaxSize().background(Royal.Night).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) IconButton(onClick = onBack) { Icon(RoyalIcons.ArrowBack, contentDescription = "Back", tint = Royal.Gold) }
-            Text("History", style = MaterialTheme.typography.headlineSmall, color = Royal.Gold, modifier = Modifier.weight(1f))
-            if (!rows.isNullOrEmpty()) TextButton(onClick = { confirmClear = true }) { Text("Clear history", color = Royal.Gold) }
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 12.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) IconButton(onClick = onBack) { Icon(RoyalIcons.ArrowBack, contentDescription = "Back", tint = Royal.Gold) }
+                Column(Modifier.weight(1f)) {
+                    Text("PLAYER ARCHIVE", style = MaterialTheme.typography.labelSmall, color = Royal.Gold)
+                    Text("History", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                }
+                if (!rows.isNullOrEmpty()) TextButton(onClick = { confirmClear = true }) { Text("Clear", color = Royal.Gold) }
+            }
+            Text(
+                "${rows?.size ?: 0} saved players · newest first",
+                style = MaterialTheme.typography.bodySmall,
+                color = Royal.Mist,
+                modifier = Modifier.padding(start = if (onBack != null) 52.dp else 0.dp, top = 2.dp),
+            )
         }
         val list = rows
         when {
@@ -135,10 +147,11 @@ private fun HistoryRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Royal.Navy)
+            .border(1.dp, Royal.Slate.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
             .clickable(onClick = onOpen)
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 12.dp)
+            .padding(start = 15.dp, end = 5.dp, top = 12.dp, bottom = 13.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {

@@ -117,6 +117,22 @@ class Analyzer(
         return o.copy(lines = o.lines.map { if (it === n) nn else it }, pick = o.pick.copy(name = nn))
     }
 
+    private fun isCleanLatinIdentity(pick: NamePick): Boolean {
+        val name = pick.name ?: return false
+        val nameClear = name.source == "latin" &&
+            name.warmth >= NamePicker.WARM &&
+            name.confidence >= 0.78f &&
+            Scripts.letterCount(name.text) >= 4 &&
+            Scripts.fitFraction(name.text, "latin") >= 0.98
+        if (!nameClear) return false
+        if (pick.noClan) return true
+        val clan = pick.clan ?: return false
+        return clan.source == "latin" &&
+            clan.confidence >= 0.65f &&
+            Scripts.letterCount(clan.text) >= 3 &&
+            Scripts.fitFraction(clan.text, "latin") >= 0.95
+    }
+
     /** Tesseract fallback on a region outcome (boxes in [src] coordinates). */
     private suspend fun withTesseract(src: ArgbImage, o: OcrOutcome): OcrOutcome {
         val (lines, pick, used) = applyTesseract(src, o.lines, o.pick)
@@ -137,7 +153,11 @@ class Analyzer(
         val lines0 = rec.merged.map { it.copy(warmth = ColorStats.warmFraction(src, it.box)) }
         val pick0 = NamePicker.pick(lines0, exclude)
         var o = OcrOutcome(lines0, pick0, false, 0, mode = "full-screen", crop = src, raw = rec.raw)
-        if (secondPass) o = refine(src, o)
+        if (secondPass && !isCleanLatinIdentity(pick0)) {
+            o = refine(src, o)
+        } else if (secondPass) {
+            L.i("analyze: second OCR pass skipped for a high-confidence Latin name/clan")
+        }
         if (useTesseract) o = withTesseract(src, o)
         val ms = nowMillis() - t0
         L.i("analyze: name='${o.pick.name?.text}' (${o.pick.name?.source}) clan='${o.pick.clan?.text}' lines=${o.lines.size} in $ms ms: ${o.pick.reason}")
