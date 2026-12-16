@@ -595,9 +595,16 @@ class OverlayService : Service() {
             val total = System.currentTimeMillis() - t0
             L.i("service: scan done in $total ms (ocr ${ocr.millis} ms, ${ocr.mode}${if (ocr.expanded) ", region grown" else ""})")
             // Remember this screen for an instant answer on the next tap.
-            val keys = if (result?.stats != null && result.strongMatch) withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) } else null
+            // Keep the current screenshot key in memory even when identity is ambiguous.
+            // It is written to the persistent cache only after a strong match or user selection.
+            val keys = withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) }
             lastScreenKeys = keys
-            if (keys != null && result != null) app.appScope.launch { runCatching { app.screenCache.put(keys, result) }.onFailure { L.w("service: screen cache put failed: ${it.message}") } }
+            if (keys != null && result?.stats != null && result.strongMatch) {
+                app.appScope.launch {
+                    runCatching { app.screenCache.put(keys, result) }
+                        .onFailure { L.w("service: screen cache put failed: ${it.message}") }
+                }
+            }
             if (save) {
                 val timings = mapOf("capture" to tCapture, "screenHash" to tHash, "ocr" to ocr.millis, "lookup" to System.currentTimeMillis() - tLookup0, "total" to total)
                 val screen = mapOf(
