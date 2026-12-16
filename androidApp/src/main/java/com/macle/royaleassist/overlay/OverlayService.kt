@@ -651,7 +651,10 @@ class OverlayService : Service() {
                     possible,
                     needsVerification = result?.needsVerification == true,
                 ),
-                pinRequested = keepPinned,
+                // Keep a confirmed opponent deck visible over the game. A result that did
+                // not pass the strong identity check remains transient so an uncertain match
+                // cannot become a persistent overlay.
+                pinRequested = keepPinned || found,
             )
         } catch (e: CancellationException) {
             throw e
