@@ -624,7 +624,13 @@ class OverlayService : Service() {
             } ?: "Player not found"
             showPanel(
                 if (found) PanelState.Result(ocr.lines, ocr.pick, result)
-                else PanelState.NotFound(failureMessage, ocr.lines, ocr.pick, possible),
+                else PanelState.NotFound(
+                    failureMessage,
+                    ocr.lines,
+                    ocr.pick,
+                    possible,
+                    needsVerification = result?.needsVerification == true,
+                ),
                 pinRequested = keepPinned,
             )
         } catch (e: CancellationException) {
@@ -733,6 +739,7 @@ class OverlayService : Service() {
                         result.error ?: "Could not load this player's profile. Try again or verify RoyaleAPI.",
                         lines,
                         pick,
+                        needsVerification = result.needsVerification,
                     ),
                     pinRequested = true,
                 )
