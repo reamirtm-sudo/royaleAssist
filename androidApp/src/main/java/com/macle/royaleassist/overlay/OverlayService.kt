@@ -38,6 +38,7 @@ import com.macle.royaleassist.lookup.RoyaleApiWeb
 import android.net.Uri
 import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.NamePicker
+import com.macle.royaleassist.ocr.NamePick
 import com.macle.royaleassist.ocr.OcrLine
 import com.macle.royaleassist.image.toArgbImage
 import com.macle.royaleassist.settings.OverlayPrefs
