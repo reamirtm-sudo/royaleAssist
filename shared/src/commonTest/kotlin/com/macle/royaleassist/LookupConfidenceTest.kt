@@ -2,8 +2,14 @@ package com.macle.royaleassist
 
 import com.macle.royaleassist.lookup.LookupChain
 import com.macle.royaleassist.lookup.PlayerHit
+import com.macle.royaleassist.ocr.Box
+import com.macle.royaleassist.ocr.NamePick
+import com.macle.royaleassist.ocr.NamePicker
+import com.macle.royaleassist.ocr.OcrLine
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LookupConfidenceTest {
@@ -33,6 +39,13 @@ class LookupConfidenceTest {
             LookupChain.isStrong(match, clan = null, noClan = false, ocrConfidence = null),
             "typed and manually selected names have no OCR confidence gate",
         )
+    }
+
+    @Test
+    fun manualLineSelectionDoesNotCarryWeakOcrConfidence() {
+        val line = OcrLine("Macle", Box(0, 0, 100, 24), 0.2f, "latin")
+        assertEquals(0.2f, NamePick(line, null).hint().nameConfidence)
+        assertNull(NamePicker.pickWithName(line, listOf(line)).hint().nameConfidence)
     }
 
     @Test
