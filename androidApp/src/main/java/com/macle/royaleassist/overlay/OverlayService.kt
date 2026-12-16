@@ -572,9 +572,11 @@ class OverlayService : Service() {
                 null
             }
             val tHash = System.currentTimeMillis() - tHash0
-            if (hit != null) {
+            if (hit != null && hit.result.strongMatch && hit.result.stats != null) {
                 showScreenHit(bmp, region, hit, tCapture, tHash, System.currentTimeMillis() - t0, save, keepPinned)
                 return
+            } else if (hit != null) {
+                L.w("service: ignored unverified screenshot-cache entry for #${hit.entity.tag}; running OCR again")
             }
             val fallback = app.settings.fullScreenFallback.first()
             val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback) }
@@ -589,21 +591,28 @@ class OverlayService : Service() {
             val total = System.currentTimeMillis() - t0
             L.i("service: scan done in $total ms (ocr ${ocr.millis} ms, ${ocr.mode}${if (ocr.expanded) ", region grown" else ""})")
             // Remember this screen for an instant answer on the next tap.
-            val keys = if (result?.stats != null) withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) } else null
+            val keys = if (result?.stats != null && result.strongMatch) withContext(Dispatchers.Default) { app.screenCache.keysFor(frame, ocr.pick) } else null
             lastScreenKeys = keys
             if (keys != null && result != null) app.appScope.launch { runCatching { app.screenCache.put(keys, result) }.onFailure { L.w("service: screen cache put failed: ${it.message}") } }
             if (save) {
                 val timings = mapOf("capture" to tCapture, "screenHash" to tHash, "ocr" to ocr.millis, "lookup" to System.currentTimeMillis() - tLookup0, "total" to total)
                 val screen = mapOf(
                     "hit" to "false",
-                    "stored" to (keys != null && result?.stats != null).toString(),
+                    "stored" to (keys != null && result?.stats != null && result.strongMatch).toString(),
                 )
                 app.appScope.launch { app.recorder.record(bmp, region, ocr, result, timings, screenCache = screen) }
             }
-            val found = result?.stats != null
+            val found = result?.stats != null && result.strongMatch
+            val failureMessage = result?.let { r ->
+                if (r.stats != null && !r.strongMatch) {
+                    val possible = (listOfNotNull(r.hit) + r.alternatives).distinctBy { it.tag }.take(3)
+                    val names = possible.joinToString { "${it.name} #${it.tag}" }
+                    "Possible match not confirmed${if (names.isBlank()) "" else ": $names"}. No deck shown. Check the detected name and clan, then scan again."
+                } else r.error
+            } ?: "Player not found"
             showPanel(
                 if (found) PanelState.Result(ocr.lines, ocr.pick, result)
-                else PanelState.NotFound(result?.error ?: "Player not found", ocr.lines, ocr.pick),
+                else PanelState.NotFound(failureMessage, ocr.lines, ocr.pick),
                 pinRequested = keepPinned,
             )
         } catch (e: CancellationException) {
@@ -659,7 +668,7 @@ class OverlayService : Service() {
     /** A manual correction (picked line, refresh) becomes the answer for the last scanned screen. */
     private fun rememberForLastScreen(r: com.macle.royaleassist.lookup.LookupResult) {
         val keys = lastScreenKeys ?: return
-        if (r.stats == null) return
+        if (r.stats == null || !r.strongMatch) return
         app.appScope.launch { runCatching { app.screenCache.put(keys, r) } }
     }
 
@@ -704,10 +713,15 @@ class OverlayService : Service() {
             try {
                 val result = app.analyzer.lookupPick(pick)
                 // The user chose this line by hand: that is a confirmed answer for the screen.
-                result?.let { rememberForLastScreen(it.copy(strongMatch = true)) }
+                result?.let(::rememberForLastScreen)
+                val found = result?.stats != null && result.strongMatch
                 showPanel(
-                    if (result?.stats != null) PanelState.Result(lines, pick, result)
-                    else PanelState.NotFound(result?.error ?: "Player not found", lines, pick),
+                    if (found) PanelState.Result(lines, pick, result)
+                    else PanelState.NotFound(
+                        result?.error ?: "Could not confidently identify this player. Check the clan and scan again.",
+                        lines,
+                        pick,
+                    ),
                     pinRequested = true,
                 )
             } finally {
