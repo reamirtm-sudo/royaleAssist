@@ -128,51 +128,65 @@ fun SetupScreen(
     ) {
         Column(Modifier.padding(horizontal = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(listOf(Royal.Gold, Royal.Elixir))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("RA", style = MaterialTheme.typography.titleMedium, color = Royal.Night)
+                }
+                Spacer(Modifier.width(11.dp))
                 Column(Modifier.weight(1f)) {
                     Text("CLASH ROYALE COMPANION", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
-                    Text("royaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                    Text("RoyaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
                 }
                 Pill("History", primary = false) { navigator.openHistory() }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(2.dp))
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Royal.Slate, Royal.Navy, Royal.Night)))
-                    .border(1.dp, Royal.Slate, RoundedCornerShape(22.dp))
-                    .padding(18.dp),
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF393467), Color(0xFF202A43), Color(0xFF151A2B))))
+                    .border(1.dp, Royal.Gold.copy(alpha = 0.30f), RoundedCornerShape(26.dp))
+                    .padding(20.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (overlay != null && status.running) "BUBBLE ONLINE" else if (overlay != null) "BATTLE COMPANION"
-                        else if (capture != null) "SCREEN SCAN" else "PLAYER SEARCH",
+                        if (overlay != null && status.running) "● BUBBLE ACTIVE" else if (overlay != null) "● BATTLE COMPANION"
+                        else if (capture != null) "● SCREEN SCAN" else "● PLAYER SEARCH",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Royal.Gold,
+                        color = Royal.Elixir,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         when (royaleApi.status) {
-                            RoyaleApiStatus.Verified -> "API VERIFIED"
-                            RoyaleApiStatus.NeedsVerification -> "API CHECK NEEDED"
-                            RoyaleApiStatus.Unknown -> "API NOT CHECKED"
+                            RoyaleApiStatus.Verified -> "API READY"
+                            RoyaleApiStatus.NeedsVerification -> "VERIFY API"
+                            RoyaleApiStatus.Unknown -> "CHECKING API"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = when (royaleApi.status) {
-                            RoyaleApiStatus.Verified -> Royal.Gold
+                            RoyaleApiStatus.Verified -> Royal.Elixir
                             RoyaleApiStatus.NeedsVerification -> Royal.Danger
                             RoyaleApiStatus.Unknown -> Royal.Mist
                         },
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("Read the arena.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
+                Spacer(Modifier.height(20.dp))
+                Text("Know every move.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    "Identify opponents, verify the right profile and reveal their recent battle decks.",
+                    "Identify opponents. Confirm their profile. Explore the decks they actually play.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Royal.Mist,
                 )
+                Spacer(Modifier.height(17.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    HeroTag("SCAN")
+                    HeroTag("VERIFY")
+                    HeroTag("DECK HISTORY")
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -517,6 +531,19 @@ private fun sizeLabel(scale: Float): String {
         else -> "Large"
     }
     return "$name, ${formatDecimal(scale.toDouble(), 2)}x"
+}
+
+@Composable
+private fun HeroTag(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = Royal.Parchment,
+        modifier = Modifier.clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }
 
 @Composable
