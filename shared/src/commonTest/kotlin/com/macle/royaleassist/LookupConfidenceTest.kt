@@ -39,6 +39,9 @@ class LookupConfidenceTest {
             LookupChain.isStrong(match, clan = null, noClan = false, ocrConfidence = null),
             "typed and manually selected names have no OCR confidence gate",
         )
+        assertFalse(LookupChain.allowsAutomaticConfirmation(0.30f))
+        assertTrue(LookupChain.allowsAutomaticConfirmation(null))
+        assertTrue(LookupChain.allowsAutomaticConfirmation(0.80f))
     }
 
     @Test
