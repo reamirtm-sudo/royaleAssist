@@ -136,6 +136,10 @@ fun QuickLookup(
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Royal.Night).padding(14.dp)) {
                     Text("Player not confirmed", style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
                     Text(r.error ?: "The best candidate did not match strongly enough. No deck is shown.", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+                    if (r.needsVerification) {
+                        Spacer(Modifier.height(8.dp))
+                        PillButton("Verify RoyaleAPI", primary = true) { navigator.openVerify(r.query) }
+                    }
                     val candidates = (listOfNotNull(r.hit) + r.alternatives).distinctBy { it.tag }.take(4)
                     if (candidates.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
