@@ -256,7 +256,11 @@ class LookupChain(
         }
 
         if (cache != null && !bypassCache) {
-            val hit = cache.byQuery(key)
+            val trustCachedIdentity = allowsAutomaticConfirmation(hint.nameConfidence)
+            val hit = if (trustCachedIdentity) cache.byQuery(key) else null
+            if (!trustCachedIdentity) {
+                ctx.log("query cache skipped: OCR confidence ${hint.nameConfidence} requires identity confirmation")
+            }
             if (hit != null && CachePolicy.isFresh(hit.entity.fetchedAt, clock(), ctx.ttl)) {
                 ctx.log("cache hit for '$key' -> #${hit.entity.tag} (fetched ${CachePolicy.age(hit.entity.fetchedAt, clock())}, no network)")
                 return fromCache(ctx, hit, "cache")
@@ -974,8 +978,11 @@ class LookupChain(
             }
             // Weak OCR must not silently turn a plausible spelling into a confirmed identity.
             // A user-selected text line and typed lookups have null confidence and keep the normal path.
-            return identityMatches && (ocrConfidence == null || ocrConfidence >= MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH)
+            return identityMatches && allowsAutomaticConfirmation(ocrConfidence)
         }
+
+        fun allowsAutomaticConfirmation(ocrConfidence: Float?): Boolean =
+            ocrConfidence == null || ocrConfidence >= MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH
 
         fun score(hit: PlayerHit, name: String, clan: String?): Scored {
             // Also try without a possible junk first letter from the clan badge, at a small penalty.
