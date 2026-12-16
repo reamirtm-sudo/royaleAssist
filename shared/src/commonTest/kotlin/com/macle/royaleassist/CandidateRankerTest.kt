@@ -86,4 +86,24 @@ class CandidateRankerTest {
         val found = assertIs<CandidateResolution.Found>(result)
         assertEquals("BBB222", found.player.hit.tag)
     }
+    @Test
+    fun rejectsAnExactButLowConfidenceOcrGuess() {
+        val clues = OpponentClues(
+            names = listOf(NameHypothesis("MasterX", 0.30f, "latin")),
+            clan = "Night Crew",
+        )
+        val result = ranker.resolve(clues, listOf(PlayerHit("MasterX", "AAA111", "Night Crew")))
+        assertIs<CandidateResolution.NoMatch>(result)
+    }
+
+    @Test
+    fun penalizesNonLatinTextFromAnIncompatibleRecognizer() {
+        val clues = OpponentClues(
+            names = listOf(NameHypothesis("마스터엑스", 0.99f, "chinese")),
+            clan = "Night Crew",
+        )
+        val result = ranker.resolve(clues, listOf(PlayerHit("마스터엑스", "AAA111", "Night Crew")))
+        assertIs<CandidateResolution.NoMatch>(result)
+    }
+
 }
