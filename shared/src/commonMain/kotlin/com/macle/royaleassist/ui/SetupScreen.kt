@@ -266,6 +266,11 @@ fun SetupScreen(
                 checked = prefs.alwaysPin,
             ) { on -> setOverlay { it.copy(alwaysPin = on) } }
             SwitchRow(
+                title = "Auto-detect VS",
+                body = "While screen capture is active, watches for the Clash Royale VS intro and scans once per match. Uses occasional screen captures and OCR.",
+                checked = prefs.autoDetectVs,
+            ) { on -> setOverlay { it.copy(autoDetectVs = on) } }
+            SwitchRow(
                 title = "Show only recent decks",
                 body = "The card shows the opponent's recent unique decks (card icons only) instead of stats. Pin it to see levels, when each deck was played, and the stats.",
                 checked = prefs.deckOnly,
