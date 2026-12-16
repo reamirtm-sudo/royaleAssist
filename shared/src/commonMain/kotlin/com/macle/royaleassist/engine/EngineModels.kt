@@ -39,6 +39,7 @@ sealed interface CandidateResolution {
 
 enum class LookupStage {
     SEARCHING_PLAYERS,
+    SEARCHING_CLAN,
     LOADING_LATEST_DECK,
     LOADING_EXTRA_DECKS,
     COMPLETE,
