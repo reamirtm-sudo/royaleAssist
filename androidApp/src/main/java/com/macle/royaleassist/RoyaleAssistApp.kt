@@ -6,6 +6,8 @@ import com.macle.royaleassist.cache.create
 import com.macle.royaleassist.image.useSkiaResize
 import com.macle.royaleassist.debug.ScanRecorder
 import com.macle.royaleassist.cache.LookupCache
+import com.macle.royaleassist.engine.OpponentLookupEngine
+import com.macle.royaleassist.engine.RoyaleApiLookupDataSource
 import com.macle.royaleassist.lookup.HttpClients
 import com.macle.royaleassist.lookup.LookupChain
 import com.macle.royaleassist.lookup.RoyaleApiHealth
@@ -32,6 +34,16 @@ class RoyaleAssistApp : Application() {
     val cache by lazy { LookupCache(db.dao()).also { c -> c.onScreenKeysChanged = { screenCache.invalidate() } } }
     val screenCache by lazy { com.macle.royaleassist.cache.ScreenCache(db.dao()) }
     val lookup by lazy { LookupChain(http, settings, cache) }
+    /** New engine, kept separate until its event stream is wired into the overlay in Phase 4. */
+    val nextLookup by lazy {
+        OpponentLookupEngine(
+            RoyaleApiLookupDataSource(
+                http = http,
+                tokenProvider = { settings.currentToken() },
+                cache = cache,
+            ),
+        )
+    }
     val ocr by lazy { OcrEngine() }
     val tesseract by lazy { TesseractFallback(this) }
     val analyzer by lazy { Analyzer(ocr, tesseract, lookup) }
