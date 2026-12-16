@@ -712,7 +712,7 @@ class OverlayService : Service() {
             busy.value = true
             try {
                 val result = app.analyzer.lookupPick(pick)
-                // The user chose this line by hand: that is a confirmed answer for the screen.
+                // A manual OCR correction is not player verification; cache only a strong identity.
                 result?.let(::rememberForLastScreen)
                 val found = result?.stats != null && result.strongMatch
                 showPanel(
