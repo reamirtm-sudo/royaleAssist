@@ -108,6 +108,11 @@ class ScanRecorder(private val context: Context) {
         screenCache?.let { sc -> putJsonObject("screenCache") { sc.forEach { (k, v) -> put(k, v) } } }
         if (ocr != null) {
             val isAutoVs = ocr.mode == "vs-screen"
+            val selectionLines = if (isAutoVs) {
+                VsScreenDetector.opponentLines(ocr.lines, frame.width, frame.height)
+            } else {
+                ocr.lines
+            }
             put("mode", ocr.mode)
             put("scanSource", if (isAutoVs) "automatic-vs" else "manual")
             ocr.scanned?.let { put("scannedBox", boxJson(it)) }
@@ -130,22 +135,30 @@ class ScanRecorder(private val context: Context) {
             }
             putJsonObject("selectionDiagnostics") {
                 put("isAutomaticVs", isAutoVs)
-                put("vsMarkerDetected", if (isAutoVs) VsScreenDetector.isVsScreen(ocr.lines, frame.width, frame.height) else null as Boolean?)
+                if (isAutoVs) {
+                    put("vsMarkerDetected", VsScreenDetector.isVsScreen(ocr.lines, frame.width, frame.height))
+                }
                 put("selectionArea", if (isAutoVs) "upper opponent banner, above VS marker (or upper-half fallback)" else "configured manual scan region")
                 put("selectedName", ocr.pick.name?.text)
                 put("selectedClan", ocr.pick.clan?.text)
                 put("selectionReason", ocr.pick.reason)
                 putJsonArray("eligibleNameLines") {
-                    ocr.lines.filter { NamePicker.rejectReason(it, ocr.lines, null) == null }
+                    selectionLines.filter { NamePicker.rejectReason(it, selectionLines, null) == null }
                         .forEach { add(lineJson(it)) }
                 }
                 putJsonArray("rejectedLines") {
-                    ocr.lines.forEach { line ->
-                        val reason = NamePicker.rejectReason(line, ocr.lines, null)
+                    selectionLines.forEach { line ->
+                        val reason = NamePicker.rejectReason(line, selectionLines, null)
                         if (reason != null) add(buildJsonObject {
                             put("line", lineJson(line))
                             put("reason", reason)
                         })
+                    }
+                }
+                if (isAutoVs) {
+                    val selectedSet = selectionLines.toSet()
+                    putJsonArray("excludedByVsPosition") {
+                        ocr.lines.filter { it !in selectedSet }.forEach { add(lineJson(it)) }
                     }
                 }
             }

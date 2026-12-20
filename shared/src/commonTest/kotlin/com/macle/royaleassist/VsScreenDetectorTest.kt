@@ -44,6 +44,17 @@ class VsScreenDetectorTest {
     }
 
     @Test
+    fun opponentLinePoolExcludesVsMarkerAndLocalPlayer() {
+        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
+        val marker = line("VS", Box(450, 470, 550, 525))
+        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)
+
+        val selected = VsScreenDetector.opponentLines(listOf(opponent, marker, localPlayer), 1000, 1000)
+
+        assertEquals(listOf("OpponentName"), selected.map { it.text })
+    }
+
+    @Test
     fun fallsBackToUpperHalfWhenIntroMarkerDisappearsDuringCapture() {
         val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
         val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)

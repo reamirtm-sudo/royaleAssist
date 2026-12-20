@@ -12,19 +12,25 @@ object VsScreenDetector {
         findMarker(lines, screenWidth, screenHeight) != null
 
     /**
-     * Pick only text above the central VS marker. If the transition animation has already moved
-     * on and the marker disappeared, use the upper half of the screen as a conservative fallback.
+     * Returns only OCR lines in the opponent's upper banner. If the transition animation has
+     * already moved on and the marker disappeared, the upper half is a conservative fallback.
+     * Exposed so diagnostics can explain exactly which lines were eligible for name selection.
      */
+    fun opponentLines(lines: List<OcrLine>, screenWidth: Int, screenHeight: Int): List<OcrLine> {
+        if (screenWidth <= 0 || screenHeight <= 0) return emptyList()
+        val marker = findMarker(lines, screenWidth, screenHeight)
+        val dividerY = marker?.box?.centerY ?: (screenHeight * FALLBACK_DIVIDER).toInt()
+        return lines.filter { line ->
+            line.box.centerY < dividerY && normalizedLabel(line.text) != "VS"
+        }
+    }
+
+    /** Pick only text from the opponent's upper banner, never the local player's lower banner. */
     fun pickOpponent(lines: List<OcrLine>, screenWidth: Int, screenHeight: Int): NamePick {
         if (screenWidth <= 0 || screenHeight <= 0) {
             return NamePick(null, null, "invalid screen dimensions for VS scan")
         }
-        val marker = findMarker(lines, screenWidth, screenHeight)
-        val dividerY = marker?.box?.centerY ?: (screenHeight * FALLBACK_DIVIDER).toInt()
-        val opponentLines = lines.filter { line ->
-            line.box.centerY < dividerY && normalizedLabel(line.text) != "VS"
-        }
-        return NamePicker.pick(opponentLines)
+        return NamePicker.pick(opponentLines(lines, screenWidth, screenHeight))
     }
 
     private fun findMarker(lines: List<OcrLine>, screenWidth: Int, screenHeight: Int): OcrLine? {
