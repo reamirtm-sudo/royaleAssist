@@ -10,6 +10,8 @@ import com.macle.royaleassist.L
 import com.macle.royaleassist.lookup.LookupResult
 import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.OcrLine
+import com.macle.royaleassist.ocr.NamePicker
+import com.macle.royaleassist.ocr.VsScreenDetector
 import com.macle.royaleassist.ocr.ScanRegion
 import com.macle.royaleassist.ocr.Scripts
 import com.macle.royaleassist.pipeline.OcrOutcome
@@ -105,7 +107,9 @@ class ScanRecorder(private val context: Context) {
         note?.let { put("note", it) }
         screenCache?.let { sc -> putJsonObject("screenCache") { sc.forEach { (k, v) -> put(k, v) } } }
         if (ocr != null) {
+            val isAutoVs = ocr.mode == "vs-screen"
             put("mode", ocr.mode)
+            put("scanSource", if (isAutoVs) "automatic-vs" else "manual")
             ocr.scanned?.let { put("scannedBox", boxJson(it)) }
             put("expanded", ocr.expanded)
             ocr.firstScanned?.let { put("firstScannedBox", boxJson(it)) }
@@ -114,7 +118,8 @@ class ScanRecorder(private val context: Context) {
             putJsonObject("rawByRecognizer") {
                 ocr.raw.forEach { (src, ls) -> put(src, buildJsonArray { ls.forEach { add(lineJson(it)) } }) }
             }
-            put("secondPass", buildJsonArray { ocr.refinements.forEach { add(it) } })
+            put("secondPass", buildJsonArray { ocr.refinements.forEach { add(it) } }
+            )
             putJsonObject("pick") {
                 put("name", ocr.pick.name?.text)
                 put("clan", ocr.pick.clan?.text)
@@ -122,6 +127,27 @@ class ScanRecorder(private val context: Context) {
                 put("noClan", ocr.pick.noClan)
                 put("league", ocr.pick.league)
                 put("trophies", ocr.pick.trophies)
+            }
+            putJsonObject("selectionDiagnostics") {
+                put("isAutomaticVs", isAutoVs)
+                put("vsMarkerDetected", if (isAutoVs) VsScreenDetector.isVsScreen(ocr.lines, frame.width, frame.height) else null as Boolean?)
+                put("selectionArea", if (isAutoVs) "upper opponent banner, above VS marker (or upper-half fallback)" else "configured manual scan region")
+                put("selectedName", ocr.pick.name?.text)
+                put("selectedClan", ocr.pick.clan?.text)
+                put("selectionReason", ocr.pick.reason)
+                putJsonArray("eligibleNameLines") {
+                    ocr.lines.filter { NamePicker.rejectReason(it, ocr.lines, null) == null }
+                        .forEach { add(lineJson(it)) }
+                }
+                putJsonArray("rejectedLines") {
+                    ocr.lines.forEach { line ->
+                        val reason = NamePicker.rejectReason(line, ocr.lines, null)
+                        if (reason != null) add(buildJsonObject {
+                            put("line", lineJson(line))
+                            put("reason", reason)
+                        })
+                    }
+                }
             }
         }
         if (r != null) {
