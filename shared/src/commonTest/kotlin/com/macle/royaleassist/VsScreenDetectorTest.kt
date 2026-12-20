@@ -4,12 +4,13 @@ import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.OcrLine
 import com.macle.royaleassist.ocr.VsScreenDetector
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VsScreenDetectorTest {
-    private fun line(text: String, box: Box, confidence: Float = 0.9f) =
-        OcrLine(text, box, confidence, "latin")
+    private fun line(text: String, box: Box, confidence: Float = 0.9f, warmth: Float = 0f) =
+        OcrLine(text, box, confidence, "latin").copy(warmth = warmth)
 
     @Test
     fun acceptsStandaloneVsNearScreenCenter() {
@@ -29,6 +30,27 @@ class VsScreenDetectorTest {
         val unrelated = line("VEST", Box(450, 470, 550, 525))
         assertFalse(VsScreenDetector.isVsScreen(listOf(weak), 1000, 1000))
         assertFalse(VsScreenDetector.isVsScreen(listOf(unrelated), 1000, 1000))
+    }
+
+    @Test
+    fun picksOpponentFromUpperBannerNotLocalPlayerBelowVs() {
+        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
+        val marker = line("VS", Box(450, 470, 550, 525))
+        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)
+
+        val pick = VsScreenDetector.pickOpponent(listOf(opponent, marker, localPlayer), 1000, 1000)
+
+        assertEquals("OpponentName", pick.name?.text)
+    }
+
+    @Test
+    fun fallsBackToUpperHalfWhenIntroMarkerDisappearsDuringCapture() {
+        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
+        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)
+
+        val pick = VsScreenDetector.pickOpponent(listOf(opponent, localPlayer), 1000, 1000)
+
+        assertEquals("OpponentName", pick.name?.text)
     }
 
     @Test
