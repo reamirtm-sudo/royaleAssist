@@ -9,7 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VsScreenDetectorTest {
-    private fun line(text: String, box: Box, confidence: Float = 0.9f, warmth: Float = 0f) =
+    private fun line(text: String, box: Box, confidence: Float = 0.9f, warmth: Double = 0.0) =
         OcrLine(text, box, confidence, "latin").copy(warmth = warmth)
 
     @Test
