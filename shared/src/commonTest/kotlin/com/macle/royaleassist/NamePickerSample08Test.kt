@@ -51,6 +51,22 @@ class NamePickerSample08Test {
         assertEquals("GLI ARGONAUTI", p.clan?.text)
     }
 
+    @Test
+    fun alignedClanEvidenceBeatsAnUnrelatedWarmBadgeLine() {
+        val p = NamePicker.pick(
+            listOf(
+                // True opponent identity: warm name followed by a left-aligned clan.
+                l("PlayerOne", 100, 100, 285, 150, 0.78f, 0.16),
+                l("SomeClan", 100, 153, 250, 180, 0.86f, 0.0),
+                // Unrelated warm text to the right, with no matching clan line below it.
+                l("BadgeText", 390, 88, 585, 148, 0.96f, 0.42),
+            )
+        )
+        assertEquals("PlayerOne", p.name?.text)
+        assertEquals("SomeClan", p.clan?.text)
+        assertTrue(p.reason.contains("aligned clan support"))
+    }
+
     /** Phone tap 1: the name was cut off, leaving "League 5" and a tower HP misread. */
     @Test
     fun cutOffNameGivesNoNameInsteadOfLeague() {

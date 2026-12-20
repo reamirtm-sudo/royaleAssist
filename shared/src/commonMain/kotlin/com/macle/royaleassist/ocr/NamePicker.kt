@@ -110,20 +110,31 @@ object NamePicker {
     fun pick(lines: List<OcrLine>, exclude: Box? = null): NamePick {
         val c = candidates(lines, exclude)
         val placeholders = lines.filter { ClanText.isNoClanPlaceholder(it.text) }
+        val clanPool = clanCandidates(lines, exclude) + placeholders
         val rejected = lines.filter { it !in c }.joinToString { "'${it.text}' (${rejectReason(it, lines, exclude)})" }
         val warm = c.filter { it.warmth >= WARM }
         val name: OcrLine
         val why: String
         if (warm.isNotEmpty()) {
-            name = warm.maxWith(compareBy<OcrLine>({ it.box.height }, { it.warmth }))
-            why = "tallest name-coloured line (warmth ${com.macle.royaleassist.text.fmt2(name.warmth)})"
+            name = warm.maxWith(
+                compareBy<OcrLine>(
+                    { clanFor(it, clanPool) != null },
+                    { it.box.height },
+                    { it.confidence },
+                    { it.warmth },
+                )
+            )
+            val clanEvidence = clanFor(name, clanPool) != null
+            why = "name-coloured line" +
+                (if (clanEvidence) " with aligned clan support" else "") +
+                " (confidence ${com.macle.royaleassist.text.fmt2(name.confidence)}, warmth ${com.macle.royaleassist.text.fmt2(name.warmth)})"
         } else {
             name = c.maxWithOrNull(compareBy<OcrLine>({ effectiveHeight(it) }, { it.confidence }))
                 ?: return NamePick(null, null, "no candidates" + if (rejected.isNotEmpty()) "; rejected $rejected" else "")
             why = "tallest line (no name-coloured line)"
         }
         // The clan slot may hold "No Clan" (and translations): then the player has no clan.
-        val slot = clanFor(name, clanCandidates(lines, exclude) + placeholders)
+        val slot = clanFor(name, clanPool)
         val noClan = slot != null && ClanText.isNoClanPlaceholder(slot.text)
         val clan = slot?.takeUnless { noClan }
         val (league, trophies) = rankInfo(name, lines)
