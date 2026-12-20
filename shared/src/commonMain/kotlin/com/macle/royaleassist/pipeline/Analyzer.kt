@@ -18,6 +18,7 @@ import com.macle.royaleassist.ocr.ScanRegion
 import com.macle.royaleassist.ocr.Preprocess
 import com.macle.royaleassist.ocr.Scripts
 import com.macle.royaleassist.ocr.TextRecognizerBackend
+import com.macle.royaleassist.ocr.VsScreenDetector
 import com.macle.royaleassist.text.UScript
 import com.macle.royaleassist.text.fmt2
 import com.macle.royaleassist.util.nowMillis
@@ -72,7 +73,19 @@ class Analyzer(
      * Normal entry point for a capture: OCR only the scan [region] (cropped and upscaled 2-3x), with
      * an optional full-screen retry. Small images (the sample crops) already are the region.
      */
-    suspend fun scan(src: ArgbImage, region: ScanRegion?, exclude: Box? = null, fullScreenFallback: Boolean = false): OcrOutcome {
+    suspend fun scan(
+        src: ArgbImage,
+        region: ScanRegion?,
+        exclude: Box? = null,
+        fullScreenFallback: Boolean = false,
+        vsScreen: Boolean = false,
+    ): OcrOutcome {
+        // The VS intro contains two player names. Never apply the user's saved battle scan region:
+        // it is meant for the opponent HUD during the match, not the pre-battle banners.
+        if (vsScreen) {
+            L.i("analyze: VS mode scans the full screen and selects the upper opponent banner")
+            return ocrAndPick(src, exclude, vsScreen = true).copy(mode = "vs-screen", crop = src)
+        }
         if (region == null || isRegionSized(src)) return ocrAndPick(src, exclude).copy(mode = "whole-image", crop = src)
         val t0 = nowMillis()
         val box = region.toBox(src.width, src.height)
@@ -146,12 +159,13 @@ class Analyzer(
         useTesseract: Boolean = true,
         forcedScale: Float? = null,
         secondPass: Boolean = true,
+        vsScreen: Boolean = false,
     ): OcrOutcome {
         val t0 = nowMillis()
         val (img, scale) = Preprocess.apply(src, prep, forcedScale)
         val rec = ocr.recognizeDetailed(img, scale)
         val lines0 = rec.merged.map { it.copy(warmth = ColorStats.warmFraction(src, it.box)) }
-        val pick0 = NamePicker.pick(lines0, exclude)
+        val pick0 = if (vsScreen) VsScreenDetector.pickOpponent(lines0, src.width, src.height) else NamePicker.pick(lines0, exclude)
         var o = OcrOutcome(lines0, pick0, false, 0, mode = "full-screen", crop = src, raw = rec.raw)
         if (secondPass && !isCleanLatinIdentity(pick0)) {
             o = refine(src, o)
