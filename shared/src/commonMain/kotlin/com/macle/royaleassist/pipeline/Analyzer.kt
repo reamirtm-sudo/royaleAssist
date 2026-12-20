@@ -163,7 +163,11 @@ class Analyzer(
     ): OcrOutcome {
         val t0 = nowMillis()
         val (img, scale) = Preprocess.apply(src, prep, forcedScale)
-        val rec = ocr.recognizeDetailed(img, scale)
+        val rec = if (vsScreen) {
+            ocr.recognizeDetailedAllScripts(img, scale)
+        } else {
+            ocr.recognizeDetailed(img, scale)
+        }
         val lines0 = rec.merged.map { it.copy(warmth = ColorStats.warmFraction(src, it.box)) }
         val pick0 = if (vsScreen) VsScreenDetector.pickOpponent(lines0, src.width, src.height) else NamePicker.pick(lines0, exclude)
         var o = OcrOutcome(lines0, pick0, false, 0, mode = "full-screen", crop = src, raw = rec.raw)

@@ -58,6 +58,23 @@ class OcrEngine : TextRecognizerBackend {
     suspend fun recognize(bitmap: Bitmap, scale: Float = 1f): List<OcrLine> = recognizeDetailed(bitmap, scale).merged
 
     /**
+     * VS names can be written in any supported script. Do not take the Latin fast path here:
+     * a Latin-looking clan or partial OCR read must not suppress the Chinese/Japanese/Korean/
+     * Devanagari recognizers on the opponent banner.
+     */
+    override suspend fun recognizeDetailedAllScripts(image: ArgbImage, scale: Float): Recognized {
+        val started = System.currentTimeMillis()
+        val raw = recognizeRaw(image.toBitmap(), scale, sources = null)
+        val warmed = raw.mapValues { (_, lines) ->
+            lines.map { line -> line.copy(warmth = ColorStats.warmFraction(image, line.box)) }
+        }
+        val all = warmed.values.flatten()
+        val merged = LineMerger.merge(all)
+        L.i("ocr: forced multilingual pass, ${all.size} raw lines -> ${merged.size} merged in ${System.currentTimeMillis() - started} ms (${image.width}x${image.height})")
+        return Recognized(merged, warmed)
+    }
+
+    /**
      * First try Latin. The fast path is accepted only when the detected player name is warm,
      * confidently Latin, and accompanied by a readable Latin clan. Otherwise preserve full
      * multilingual coverage by running every remaining recognizer.

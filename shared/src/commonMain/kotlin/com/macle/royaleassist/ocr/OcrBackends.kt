@@ -16,6 +16,13 @@ data class LineReading(val text: String, val confidence: Int, val lang: String, 
 interface TextRecognizerBackend {
     suspend fun recognizeDetailed(image: ArgbImage, scale: Float = 1f): RecognizedText
 
+    /**
+     * Full script pass. Backends without multiple script engines may keep the default behaviour;
+     * Android overrides this to bypass the Latin-only fast path on the VS intro.
+     */
+    suspend fun recognizeDetailedAllScripts(image: ArgbImage, scale: Float = 1f): RecognizedText =
+        recognizeDetailed(image, scale)
+
     /** Per-recognizer output (all recognizers, or only [sources]). Failures give an empty list. */
     suspend fun recognizeRaw(image: ArgbImage, scale: Float = 1f, sources: Set<String>? = null): Map<String, List<OcrLine>>
 }
