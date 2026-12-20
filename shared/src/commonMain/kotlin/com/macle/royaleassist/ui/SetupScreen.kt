@@ -423,7 +423,7 @@ fun SetupScreen(
             Text("Saved scans", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp))
             SwitchRow(
                 title = "Save scans for debugging",
-                body = "Each bubble tap keeps the screenshot, the part that was read, what was recognised and the lookup steps (last ${scans.keep}).",
+                body = "Each manual or automatic VS scan keeps its screenshot, OCR text, selected name, confidence and lookup steps (last ${scans.keep}). Screenshots can contain player names and clan names; share an export only when needed.",
                 checked = saveScans,
             ) { on -> scope.launch { settings.setSaveScans(on) } }
             Text(
