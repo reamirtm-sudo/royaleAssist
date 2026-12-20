@@ -639,6 +639,9 @@ class OverlayService : Service() {
     private suspend fun runScan(autoVs: Boolean = false, capturedFrame: Bitmap? = null) {
         busy.value = true
         val keepPinned = pinned.value
+        // Every ImageReader frame is a full-resolution bitmap. Keep one clear owner and recycle it
+        // after OCR and any optional debug export have finished.
+        var capturedBitmap: Bitmap? = capturedFrame
         try {
             val exclude = bubbleBox()
             val t0 = System.currentTimeMillis()
@@ -649,6 +652,7 @@ class OverlayService : Service() {
                 awaitFrame(); awaitFrame()
                 delay(40)
             }
+            capturedBitmap = bmp
             setOverlaysVisible(true)
             if (bmp == null) {
                 showPanel(PanelState.NotFound("Could not grab the screen. Tap the bubble to try again."))
@@ -728,13 +732,11 @@ class OverlayService : Service() {
                     "hit" to "false",
                     "stored" to (keys != null && result?.stats != null && result.strongMatch).toString(),
                 )
-                app.appScope.launch {
-                    app.recorder.record(
-                        bmp, region, ocr, result, timings,
-                        note = if (autoVs) "automatic VS opponent scan" else null,
-                        screenCache = screen,
-                    )
-                }
+                app.recorder.record(
+                    bmp, region, ocr, result, timings,
+                    note = if (autoVs) "automatic VS opponent scan" else null,
+                    screenCache = screen,
+                )
             }
             val found = result?.stats != null && result.strongMatch
             val possible = result
@@ -767,6 +769,9 @@ class OverlayService : Service() {
         } finally {
             setOverlaysVisible(true)
             busy.value = false
+            capturedBitmap?.let { bitmap ->
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
         }
     }
 
@@ -805,7 +810,7 @@ class OverlayService : Service() {
                 "ageSeconds" to (hit.ageMs / 1000).toString(),
                 "storedScreens" to hit.checked.toString(),
             )
-            app.appScope.launch { app.recorder.record(bmp, region, null, result, timings, "cache hit by screenshot", screenCache = screen) }
+            app.recorder.record(bmp, region, null, result, timings, "cache hit by screenshot", screenCache = screen)
         }
     }
 
