@@ -65,6 +65,8 @@ class LookupChain(
         val bypassCache: Boolean = false,
         val queryKey: String? = null,
         val hint: ScreenHint = ScreenHint(clan),
+        /** Compact overlay can use the official profile's current deck without waiting for battle history. */
+        val preferCurrentDeck: Boolean = false,
     ) {
         val noClan get() = hint.noClan && clan == null
         val log = mutableListOf<String>()
@@ -278,9 +280,12 @@ class LookupChain(
         val cleanClan = clan?.let(::cleanOcrName)?.ifBlank { null }?.takeIf { isPlausibleText(it) && !placeholder }
         val hint = hint0.copy(clan = cleanClan, noClan = cleanClan == null && (hint0.noClan || placeholder))
         val key = CachePolicy.queryKey(cleanName, cleanClan, hint.noClan)
+        val token = settings.currentToken()
+        val deckOnly = settings.overlayPrefs.first().deckOnly
         val ctx = Ctx(
-            cleanName, cleanClan, settings.currentToken(), wantsDecks(origin, settings.overlayPrefs.first().deckOnly),
+            cleanName, cleanClan, token, wantsDecks(origin, deckOnly),
             settings.cacheTtl.first(), bypassCache, key, hint,
+            preferCurrentDeck = shouldUseFastCurrentDeck(origin, deckOnly, token != null),
         )
         ctx.log("query name='$cleanName' ${hint.describe()} token=${if (ctx.token != null) "yes" else "no"}")
         if (cleanName.isBlank()) return LookupResult(name, clan, null, null, 0.0, null, hint = hint, log = ctx.log, error = "Empty name")
@@ -311,7 +316,9 @@ class LookupChain(
         // then process their results in the original order so candidate ranking stays deterministic.
         val initialStarted = clock()
         val initialAttempts = coroutineScope {
-            strategies.take(3).map { strategy ->
+            // Exact + fuzzy are enough for the common path. Defer symbol-normalized searches until
+            // these fail to produce a strong match, rather than waiting for a third request every time.
+            strategies.take(2).map { strategy ->
                 async {
                     val started = clock()
                     try {
@@ -324,7 +331,7 @@ class LookupChain(
                 }
             }.awaitAll()
         }
-        ctx.log("exact + fuzzy + symbol-normalized searches completed in ${clock() - initialStarted} ms")
+        ctx.log("exact + fuzzy searches completed in ${clock() - initialStarted} ms")
 
         var bestFrom: String? = null
         for ((index, strategy) in strategies.withIndex()) {
@@ -633,8 +640,18 @@ class LookupChain(
         var battle = c.battle
         var decks = c.decks
         var battleError: String? = null
+        if (ctx.preferCurrentDeck) {
+            val current = BattleLog.currentDeckFallback(c.stats.deckCards)
+            if (current.isNotEmpty()) {
+                // In the compact overlay, the official profile already has the 8 cards. Do not
+                // block the first render on a separate battle-log and RoyaleAPI Decks-tab fetch.
+                battle = null
+                decks = current
+                ctx.log("cache: compact fast path used the official current deck; skipped battle history")
+            }
+        }
         if (ctx.wantDeck && (battle == null || decks.isEmpty())) {
-            ctx.log("cache has no recent decks; fetching the battle log")
+            ctx.log("cache has no usable deck; fetching recent battle data")
             val r = fetchDecks(ctx, c.entity.tag)
             r.getOrNull()?.let { info ->
                 battle = info.last
@@ -702,11 +719,28 @@ class LookupChain(
                 )
             }
         }
-        // Stats and (when the deck view is on) the last battle are fetched in parallel.
-        val (stats, battle) = coroutineScope {
-            val s = async { fetchStats(ctx, found.hit) }
-            val b = async { if (ctx.wantDeck) fetchDecks(ctx, found.hit.tag) else null }
-            s.await() to b.await()
+        // The compact overlay needs only the official current deck. Once the player tag is known,
+        // one profile request returns both stats and 8 cards; waiting for battle history and the
+        // RoyaleAPI Decks tab would only delay the first useful render. If currentDeck is absent,
+        // preserve the full battle-history fallback. Other views keep the existing parallel fetch.
+        val (stats, battle) = if (ctx.preferCurrentDeck) {
+            val profileStarted = clock()
+            val profile = fetchStats(ctx, found.hit)
+            val currentDeck = BattleLog.currentDeckFallback(profile.deckCards)
+            if (currentDeck.isNotEmpty()) {
+                ctx.log("profile/current deck ready in ${clock() - profileStarted} ms; skipped battle log and Decks tab")
+                profile to null
+            } else {
+                ctx.log("official current deck unavailable; falling back to recent battle data")
+                val recent = if (ctx.wantDeck) fetchDecks(ctx, found.hit.tag) else null
+                profile to recent
+            }
+        } else {
+            coroutineScope {
+                val s = async { fetchStats(ctx, found.hit) }
+                val b = async { if (ctx.wantDeck) fetchDecks(ctx, found.hit.tag) else null }
+                s.await() to b.await()
+            }
         }
         var recentDecks = battle?.getOrNull()?.decks.orEmpty()
         if (recentDecks.isEmpty()) {
@@ -882,6 +916,10 @@ class LookupChain(
          * need the same player data so switching the display setting never suppresses a lookup.
          */
         fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = true
+
+        /** Only the compact Android overlay uses the one-request current-deck fast path. */
+        fun shouldUseFastCurrentDeck(origin: LookupOrigin, deckOnlySetting: Boolean, hasOfficialApiToken: Boolean): Boolean =
+            origin == LookupOrigin.Overlay && deckOnlySetting && hasOfficialApiToken
 
         const val MAX_DECKS = 3
 
