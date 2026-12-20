@@ -396,9 +396,7 @@ class Analyzer(
                 "ara" -> UScript.ARABIC
                 "rus" -> UScript.CYRILLIC
                 "ell" -> UScript.GREEK
-                "heb" -> UScript.HEBREW
-                "tha" -> UScript.THAI
-                "ben" -> UScript.BENGALI
+                "heb", "tha", "ben" -> UScript.OTHER
                 else -> return false
             }
             val fit = Scripts.fitFraction(r.text, "tesseract-" + r.lang)

@@ -56,6 +56,12 @@ object Scripts {
     /** Fraction of letters in [s] that belong to the script(s) a recognizer specialises in. */
     fun fitFraction(s: String, source0: String): Double {
         val source = source0.removeSuffix("+2nd")
+        fun belongs(cp: Int): Boolean = when (source) {
+            "tesseract-heb" -> cp in 0x0590..0x05FF
+            "tesseract-tha" -> cp in 0x0E00..0x0E7F
+            "tesseract-ben" -> cp in 0x0980..0x09FF
+            else -> false
+        }
         val wanted: Set<UScript> = when (source) {
             "chinese" -> setOf(UScript.HAN)
             "japanese" -> setOf(UScript.HAN, UScript.HIRAGANA, UScript.KATAKANA)
@@ -64,9 +70,6 @@ object Scripts {
             "tesseract-ara" -> setOf(UScript.ARABIC)
             "tesseract-rus" -> setOf(UScript.CYRILLIC)
             "tesseract-ell" -> setOf(UScript.GREEK)
-            "tesseract-heb" -> setOf(UScript.HEBREW)
-            "tesseract-tha" -> setOf(UScript.THAI)
-            "tesseract-ben" -> setOf(UScript.BENGALI)
             else -> setOf(UScript.LATIN, UScript.GREEK)
         }
         var letters = 0
@@ -74,7 +77,7 @@ object Scripts {
         codePoints(s).forEach { cp ->
             if (isLetter(cp)) {
                 letters++
-                if (UScript.of(cp) in wanted) fit++
+                if (UScript.of(cp) in wanted || belongs(cp)) fit++
             }
         }
         return if (letters == 0) 0.0 else fit.toDouble() / letters

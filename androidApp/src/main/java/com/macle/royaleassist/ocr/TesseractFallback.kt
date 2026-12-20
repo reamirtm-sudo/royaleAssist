@@ -116,7 +116,7 @@ class TesseractFallback(private val context: Context) : LineReader {
         val target = File(directory, lang + ".traineddata")
         val temporary = File(directory, lang + ".traineddata.part")
         try {
-            if (target.exists() && target.length() == model.size && gitBlobSha(target.readBytes()) == model.gitBlobSha) {
+            if (target.exists() && target.length() == model.size.toLong() && gitBlobSha(target.readBytes()) == model.gitBlobSha) {
                 return@withContext true
             }
             val connection = URL(TESSDATA_FAST_BASE + "/" + lang + ".traineddata")
