@@ -19,8 +19,8 @@ android {
         applicationId = "com.macle.royaleassist"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.1"
+        versionCode = 3
+        versionName = "2.2"
 
         ndk {
             // Tesseract ships native libs; phones are arm64, the emulator is x86_64.
