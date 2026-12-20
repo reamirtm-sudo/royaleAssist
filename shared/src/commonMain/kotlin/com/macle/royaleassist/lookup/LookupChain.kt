@@ -761,8 +761,8 @@ class LookupChain(
             }
         }
         return try {
-            // Start the optional Decks-tab request while the battle log is loading. If the battle
-            // log already contains enough unique decks, cancel the extra request and don't wait for it.
+            // Load the battle history and the Decks tab together. The latter is also a useful
+            // standalone source: preserve its decks when the battle page is unavailable or empty.
             coroutineScope {
                 val tabTask = async {
                     try {
@@ -773,33 +773,60 @@ class LookupChain(
                         Result.failure<List<BattleLog.TabDeck>>(e)
                     }
                 }
-                val battles = BattleLog.parseRoyaleApiBattles(http.getHtml(RoyaleApiWeb.battlesUrl(tag)), tag)
-                if (battles.isEmpty()) {
-                    tabTask.cancel()
-                    ctx.log("battle: no battles on royaleapi.com")
-                    return@coroutineScope Result.failure(IllegalStateException("No recent battles found"))
+                val battleResult: Result<List<LastBattle>> = try {
+                    Result.success(BattleLog.parseRoyaleApiBattles(http.getHtml(RoyaleApiWeb.battlesUrl(tag)), tag))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
                 }
-                var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
-                if (decks.size < MAX_DECKS) {
+
+                val battles = battleResult.getOrNull().orEmpty()
+                if (battles.isEmpty()) {
                     val tabResult = tabTask.await()
                     val tab = tabResult.getOrElse { error ->
                         if (error is CloudflareBlockedException) ctx.cloudflareBlocked = true
                         ctx.log("battle: decks tab failed: ${error.message}")
                         emptyList()
                     }
-                    decks = BattleLog.uniqueDecks(battles, MAX_DECKS, tab)
-                    ctx.log("battle: decks tab added ${tab.size} decks")
+                    val fallback = deckTabFallback(tab)
+                    if (fallback != null) {
+                        val failure = battleResult.exceptionOrNull()
+                        if (failure is CloudflareBlockedException) ctx.cloudflareBlocked = true
+                        ctx.log("battle: no battle history; showing ${fallback.decks.size} decks from the Decks tab")
+                        Result.success(fallback)
+                    } else {
+                        val failure = battleResult.exceptionOrNull()
+                        if (failure is CloudflareBlockedException) {
+                            ctx.cloudflareBlocked = true
+                            ctx.log("battle: blocked by Cloudflare and no Decks-tab fallback was available")
+                            Result.failure(IllegalStateException("RoyaleAPI needs verification"))
+                        } else {
+                            val error = failure ?: IllegalStateException("No recent battles or decks found")
+                            ctx.log("battle: no battle history or usable Decks-tab fallback (${error.message})")
+                            Result.failure(error)
+                        }
+                    }
                 } else {
-                    tabTask.cancel()
+                    var decks = BattleLog.uniqueDecks(battles, MAX_DECKS)
+                    if (decks.size < MAX_DECKS) {
+                        val tabResult = tabTask.await()
+                        val tab = tabResult.getOrElse { error ->
+                            if (error is CloudflareBlockedException) ctx.cloudflareBlocked = true
+                            ctx.log("battle: decks tab failed: ${error.message}")
+                            emptyList()
+                        }
+                        decks = BattleLog.uniqueDecks(battles, MAX_DECKS, tab)
+                        ctx.log("battle: decks tab added ${tab.size} decks")
+                    } else {
+                        tabTask.cancel()
+                    }
+                    ctx.log("battle: royaleapi.com battles ok (${battles.size} battles, ${decks.size} unique decks, newest ${battles.first().mode})")
+                    Result.success(DeckInfo(battles.first(), decks))
                 }
-                ctx.log("battle: royaleapi.com battles ok (${battles.size} battles, ${decks.size} unique decks, newest ${battles.first().mode})")
-                Result.success(DeckInfo(battles.first(), decks))
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: CloudflareBlockedException) {
-            ctx.log("battle: blocked by Cloudflare")
-            Result.failure(IllegalStateException("RoyaleAPI needs verification"))
         } catch (e: Exception) {
             ctx.log("battle: failed: ${e.message}")
             Result.failure(e)
@@ -848,6 +875,20 @@ class LookupChain(
         fun wantsDecks(origin: LookupOrigin, deckOnlySetting: Boolean): Boolean = true
 
         const val MAX_DECKS = 3
+
+        /**
+         * A RoyaleAPI Decks tab can still provide usable deck cards when battle history is blocked.
+         * Its newest tab deck is labelled as "Recent decks" (not a fabricated battle timestamp).
+         */
+        fun deckTabFallback(tab: List<BattleLog.TabDeck>): DeckInfo? {
+            val decks = BattleLog.uniqueDecks(emptyList(), MAX_DECKS, tab)
+            val newest = decks.firstOrNull() ?: return null
+            return DeckInfo(
+                LastBattle("Recent decks", null, newest.cards, "RoyaleAPI decks tab"),
+                decks,
+            )
+        }
+
         /** Candidates within this score of the best are treated as tied. */
         const val TIE_MARGIN = 0.02
         const val MAX_TIE_PROFILES = 4

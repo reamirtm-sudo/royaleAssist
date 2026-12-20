@@ -3,9 +3,12 @@ package com.macle.royaleassist
 import com.macle.royaleassist.lookup.BattleLog
 import com.macle.royaleassist.lookup.DeckCard
 import com.macle.royaleassist.lookup.LastBattle
+import com.macle.royaleassist.lookup.LookupChain
 import com.macle.royaleassist.lookup.RecentDeck
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.Test
 
@@ -64,6 +67,22 @@ class RecentDecksTest {
         val decks = BattleLog.uniqueDecks(battles, 3)
         assertTrue(decks.isNotEmpty() && decks.size <= 3)
     }
+
+    @Test
+    fun decksTabCanProvideDecksWithoutBattleHistory() {
+        val tab = BattleLog.parseRoyaleApiDecksTab(fixture("decks_98VQRGCQ.html"))
+        val fallback = LookupChain.deckTabFallback(tab)
+
+        assertNotNull(fallback)
+        assertEquals(2, fallback.decks.size)
+        assertEquals("Recent decks", fallback.last.mode)
+        assertEquals("RoyaleAPI decks tab", fallback.last.source)
+        assertEquals(null, fallback.last.time)
+        assertEquals(BattleLog.deckKey(tab.first().cards), BattleLog.deckKey(fallback.last.cards))
+        assertTrue(fallback.decks.all { it.battleUses == 0 && it.lastTime == null })
+        assertNull(LookupChain.deckTabFallback(emptyList()))
+    }
+
 
     @Test
     fun usageLines() {
