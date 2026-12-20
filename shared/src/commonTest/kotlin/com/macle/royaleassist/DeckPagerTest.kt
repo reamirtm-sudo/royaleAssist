@@ -87,8 +87,9 @@ class DeckPagerTest {
         // One deck (only the last battle known) counts too.
         val one = result(0)
         assertTrue(showsDeck(one, deckOnly = true, decksToShow = 3))
-        // The auto-hide default is 10 s too.
+        // The auto-hide default is 10 s too; the overlay defaults to the compact deck view.
         assertEquals(10, com.macle.royaleassist.settings.OverlayPrefs().autoHideSeconds)
+        assertTrue(com.macle.royaleassist.settings.OverlayPrefs().deckOnly)
     }
 
     @Test

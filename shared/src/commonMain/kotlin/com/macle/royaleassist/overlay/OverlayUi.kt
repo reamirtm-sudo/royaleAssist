@@ -275,7 +275,7 @@ fun Panel(
     deckCounter: Boolean = onDeckStep != null,
 ) {
     val decks = decksFor((state as? PanelState.Result)?.result, decksToShow)
-    if (deckOnly && !pinned && decks.isNotEmpty()) {
+    if (deckOnly && state is PanelState.Result) {
         // Minimal transient deck card: the matched name, then one deck (newest first). With
         // several decks, arrows beside the grid step through them. Tap the card to pin it.
         val mini = RoundedCornerShape(8.dp)
@@ -298,30 +298,46 @@ fun Panel(
         ) {
             val r = (state as? PanelState.Result)?.result
             val nameLine = matchedNameLine(r)
-            if (nameLine != null || counted) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = MINI_DECK_GAP),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        nameLine?.let { (name, clan) -> MiniNameLine(name, clan, guess = r?.strongMatch == false) }
-                    }
-                    if (counted) {
-                        Text(
-                            "${page + 1}/${decks.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
-                            color = Royal.Gold.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 2.dp, end = 1.dp, bottom = MINI_DECK_GAP),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    nameLine?.let { (name, clan) -> MiniNameLine(name, clan, guess = r?.strongMatch == false) }
+                }
+                if (counted) {
+                    Text(
+                        "${page + 1}/${decks.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+                        color = Royal.Gold.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+                if (onRetry != null) {
+                    Box(
+                        Modifier.size(22.dp).clickable(onClick = onRetry),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("↻", color = Royal.Gold, style = MaterialTheme.typography.labelLarge)
                     }
                 }
+                Box(
+                    Modifier.size(22.dp).clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(RoyalIcons.Close, contentDescription = "Close deck panel", tint = Royal.Mist, modifier = Modifier.size(14.dp))
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val arrow = Modifier.width(MINI_DECK_ARROW_DP.dp).height(iconW * 2.4f)
-                if (paged) DeckArrow(left = true, enabled = page > 0, arrow) { onDeckStep?.invoke(-1) }
-                Box(Modifier.width(gridW)) { DeckGrid(decks[page], showLevels = false, gap = MINI_DECK_GAP) }
-                if (paged) DeckArrow(left = false, enabled = page < decks.size - 1, arrow) { onDeckStep?.invoke(1) }
+            if (decks.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val arrow = Modifier.width(MINI_DECK_ARROW_DP.dp).height(iconW * 2.4f)
+                    if (paged) DeckArrow(left = true, enabled = page > 0, arrow) { onDeckStep?.invoke(-1) }
+                    Box(Modifier.width(gridW)) { DeckGrid(decks[page], showLevels = false, gap = MINI_DECK_GAP) }
+                    if (paged) DeckArrow(left = false, enabled = page < decks.size - 1, arrow) { onDeckStep?.invoke(1) }
+                }
+            } else {
+                Text("Deck unavailable", color = Royal.Gold, style = MaterialTheme.typography.labelSmall)
             }
         }
         return

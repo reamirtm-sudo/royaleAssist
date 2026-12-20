@@ -35,7 +35,7 @@ data class OverlayPrefs(
     /** Size of bubble and panel (dp and text), 0.75..1.5. */
     val scale: Float = 1f,
     /** Card shows the opponent's recent decks instead of the stats block. */
-    val deckOnly: Boolean = false,
+    val deckOnly: Boolean = true,
     /** How many unique recent decks the deck view pages through (1..3). */
     val decksToShow: Int = 3,
     /** Watch for the Clash Royale VS screen and scan it once automatically. */

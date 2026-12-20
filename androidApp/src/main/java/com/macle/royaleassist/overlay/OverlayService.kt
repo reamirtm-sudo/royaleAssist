@@ -115,6 +115,8 @@ class OverlayService : Service() {
     private var pendingCapture = false
     /** Fingerprints of the last scanned screen, so a manual correction can update its cache entry. */
     private var lastScreenKeys: com.macle.royaleassist.cache.ScreenCache.Keys? = null
+    /** Last confirmed deck kept in memory so reopening the panel never captures or scans again. */
+    private var lastSuccessfulPanel: PanelState.Result? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -181,7 +183,7 @@ class OverlayService : Service() {
                 pendingCapture = false
                 showPanel(PanelState.NotFound("Screen capture was not allowed. Tap the bubble to ask again."))
             }
-            ACTION_CAPTURE -> onBubbleTap()
+            ACTION_CAPTURE -> onBubbleTap(forceScan = true)
             ACTION_EDIT_REGION -> scope.launch { showRegionEditor() }
             ACTION_SHOW_REGION -> scope.launch { flashRegion() }
             ACTION_DEBUG_SHOW -> if (com.macle.royaleassist.BuildConfig.DEBUG) debugPanel?.let { debugPanel = null; showPanel(it) }
@@ -201,7 +203,7 @@ class OverlayService : Service() {
         if (pendingCapture) {
             pendingCapture = false
             // Let the consent dialog disappear before grabbing the screen.
-            scope.launch { delay(600); onBubbleTap(); syncVsMonitor() }
+            scope.launch { delay(600); onBubbleTap(forceScan = true); syncVsMonitor() }
         } else {
             syncVsMonitor()
         }
@@ -326,6 +328,15 @@ class OverlayService : Service() {
     }
 
     private fun showPanel(state: PanelState, pinRequested: Boolean = false) {
+        if (state is PanelState.Result) {
+            val result = state.result
+            lastSuccessfulPanel = if (
+                result?.stats != null && result.strongMatch &&
+                decksFor(result, prefs.value.decksToShow).isNotEmpty()
+            ) state else null
+        } else if (state is PanelState.NotFound) {
+            lastSuccessfulPanel = null
+        }
         hideJob?.cancel()
         val pin = pinRequested || (prefs.value.alwaysPin && state !is PanelState.Hidden)
         // A new result always starts at the newest deck.
@@ -347,7 +358,7 @@ class OverlayService : Service() {
                     pinned = isPinned,
                     onPin = { pinPanel() },
                     onClose = { cancelJob(); showPanel(PanelState.Hidden) },
-                    onRetry = { onBubbleTap() },
+                    onRetry = { onBubbleTap(forceScan = true) },
                     onPickLine = { line -> pickLine(line, panel.value.linesOrEmpty) },
                     onVerify = { openVerifier() },
                     onPickCandidate = { candidate -> pickCandidate(candidate) },
@@ -440,8 +451,7 @@ class OverlayService : Service() {
     }
 
     /** True while the panel shows only the 8 deck icons (narrower window). */
-    private fun isMiniDeck() = prefs.value.deckOnly && !pinned.value &&
-        decksFor((panel.value as? PanelState.Result)?.result, prefs.value.decksToShow).isNotEmpty()
+    private fun isMiniDeck() = prefs.value.deckOnly && panel.value is PanelState.Result
 
     private fun removePanel() {
         hideJob?.cancel()
@@ -616,7 +626,11 @@ class OverlayService : Service() {
         L.i("auto-vs: watcher started")
     }
 
-    private fun onBubbleTap(autoVs: Boolean = false, capturedFrame: Bitmap? = null): Boolean {
+    private fun onBubbleTap(
+        autoVs: Boolean = false,
+        capturedFrame: Bitmap? = null,
+        forceScan: Boolean = false,
+    ): Boolean {
         if (job?.isActive == true) return false
         if (app.ownScreensResumed > 0) {
             // Our own setup/history screen is in front: reading it would "find" players named
@@ -625,6 +639,25 @@ class OverlayService : Service() {
             showPanel(PanelState.NotFound("Open the game first: royaleAssist is on screen."))
             return false
         }
+        // A confirmed deck is already in memory. A normal bubble tap simply keeps/reopens it;
+        // the compact card's refresh control is the explicit request for a new screen scan.
+        if (!forceScan && !autoVs && capturedFrame == null) {
+            val current = panel.value as? PanelState.Result
+            val currentResult = current?.result
+            val hasCurrentDeck = currentResult?.stats != null && currentResult.strongMatch &&
+                decksFor(currentResult, prefs.value.decksToShow).isNotEmpty()
+            if (hasCurrentDeck) {
+                L.i("service: confirmed deck already visible; no capture or lookup needed")
+                return true
+            }
+            if (panel.value is PanelState.Hidden) {
+                lastSuccessfulPanel?.let { remembered ->
+                    L.i("service: reopening confirmed deck #${remembered.result?.stats?.tag} from memory; no capture, OCR or network")
+                    showPanel(remembered, pinRequested = true)
+                    return true
+                }
+            }
+        }
         if (regionRoot != null) removeRegionWindow()
         if (!capturer.isActive) {
             L.i("service: no projection, asking for consent")
@@ -632,6 +665,7 @@ class OverlayService : Service() {
             startActivity(ConsentActivity.intent(this))
             return false
         }
+        lastSuccessfulPanel = null
         job = scope.launch { runScan(autoVs, capturedFrame) }
         return true
     }

@@ -272,7 +272,7 @@ fun SetupScreen(
             ) { on -> setOverlay { it.copy(autoDetectVs = on) } }
             SwitchRow(
                 title = "Show only recent decks",
-                body = "The card shows the opponent's recent unique decks (card icons only) instead of stats. Pin it to see levels, when each deck was played, and the stats.",
+                body = "Keep the opponent's deck card compact, even when pinned. Tap ↻ on the card to scan again; × closes it.",
                 checked = prefs.deckOnly,
             ) { on -> setOverlay { it.copy(deckOnly = on) } }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
