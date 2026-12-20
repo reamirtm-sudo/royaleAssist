@@ -34,9 +34,9 @@ class VsScreenDetectorTest {
 
     @Test
     fun picksOpponentFromUpperBannerNotLocalPlayerBelowVs() {
-        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
+        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25)
         val marker = line("VS", Box(450, 470, 550, 525))
-        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)
+        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25)
 
         val pick = VsScreenDetector.pickOpponent(listOf(opponent, marker, localPlayer), 1000, 1000)
 
@@ -45,9 +45,9 @@ class VsScreenDetectorTest {
 
     @Test
     fun opponentLinePoolExcludesVsMarkerAndLocalPlayer() {
-        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
+        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25)
         val marker = line("VS", Box(450, 470, 550, 525))
-        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)
+        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25)
 
         val selected = VsScreenDetector.opponentLines(listOf(opponent, marker, localPlayer), 1000, 1000)
 
@@ -56,8 +56,8 @@ class VsScreenDetectorTest {
 
     @Test
     fun fallsBackToUpperHalfWhenIntroMarkerDisappearsDuringCapture() {
-        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25f)
-        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25f)
+        val opponent = line("OpponentName", Box(120, 280, 430, 326), warmth = 0.25)
+        val localPlayer = line("MyName", Box(120, 680, 430, 726), warmth = 0.25)
 
         val pick = VsScreenDetector.pickOpponent(listOf(opponent, localPlayer), 1000, 1000)
 
