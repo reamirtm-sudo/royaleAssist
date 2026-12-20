@@ -11,39 +11,45 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.Test
 
-/** "No Clan" in the clan slot, in the UI languages of the corpus. */
+/** "No Clan" in the clan slot, across supported game locales. */
 class NoClanTest {
-    private fun l(text: String, l: Int, t: Int, r: Int, b: Int, w: Double = 0.0) = OcrLine(text, Box(l, t, r, b), 0.8f, "latin", warmth = w)
+    private fun l(text: String, l: Int, t: Int, r: Int, b: Int, w: Double = 0.0) =
+        OcrLine(text, Box(l, t, r, b), 0.8f, "latin", warmth = w)
 
     @Test
-    fun placeholdersInFiveLanguages() {
-        listOf("No Clan", "클랜 없음", "無部落", "Klan yok", "クランなし", "NO CLAN", "No Clan.", "클랜없음").forEach {
-            assertTrue(ClanText.isNoClanPlaceholder(it), it)
-        }
-        listOf("Nova Clan", "Klan: #GORGQPCJ", "Clan #GVGVVGUO", "GamingHouse", "Royale Br", "", "aaa").forEach {
-            assertFalse(ClanText.isNoClanPlaceholder(it), it)
-        }
+    fun placeholdersAcrossLocalizedLanguages() {
+        listOf(
+            "No Clan", "Pas de clan", "Kein Clan", "Sin clan", "Nessun clan", "Sem clã",
+            "Geen clan", "Ingen klan", "Klan yok", "Не в клане", "لا توجد قبيلة",
+            "بدون قبیله", "Tidak ada Klan", "Tiada Klan", "ไม่มีแคลน",
+            "클랜 없음", "無部落", "无部落", "クランなし",
+            "NO CLAN", "No Clan.", "클랜없음",
+        ).forEach { assertTrue(ClanText.isNoClanPlaceholder(it), it) }
+
+        listOf("Nova Clan", "Klan: #GORGQPCJ", "Clan #GVGVVGUO", "GamingHouse", "Royale Br", "", "aaa")
+            .forEach { assertFalse(ClanText.isNoClanPlaceholder(it), it) }
     }
 
     @Test
-    fun placeholderMeansNoClanAndIsNeverAName() {
-        // vaPj7O5QoEY_80: gold name, "No Clan", then the trophy count 9403.
-        val p = NamePicker.pick(
-            listOf(
-                l("glopezzz", 200, 170, 420, 215, 0.4),
-                l("No Clan", 205, 222, 330, 250),
-                l("9403", 205, 258, 290, 286),
+    fun localizedPlaceholderMeansNoClanAndIsNeverAName() {
+        val placeholders = listOf("No Clan", "Pas de clan", "Geen clan", "Ingen klan", "Не в клане", "ไม่มีแคลน")
+        placeholders.forEach { placeholder ->
+            val p = NamePicker.pick(
+                listOf(
+                    l("glopezzz", 200, 170, 420, 215, 0.4),
+                    l(placeholder, 205, 222, 390, 250),
+                    l("9403", 205, 258, 290, 286),
+                )
             )
-        )
-        assertEquals("glopezzz", p.name?.text)
-        assertNull(p.clan)
-        // A lone placeholder is not picked as the name.
+            assertEquals("glopezzz", p.name?.text, "name for $placeholder")
+            assertNull(p.clan, "clan for $placeholder")
+            assertTrue(p.noClan, "noClan for $placeholder")
+        }
         assertNull(NamePicker.pick(listOf(l("ไม่มีแคลน", 100, 100, 300, 160))).name)
     }
 
     @Test
     fun trophyLineUnderClanIsIgnored() {
-        // Frames that show trophies (e.g. "6040") instead of "League N" under the clan.
         val p = NamePicker.pick(
             listOf(
                 l("HepPazarCR", 205, 222, 400, 250),
@@ -57,7 +63,6 @@ class NoClanTest {
 
     @Test
     fun lookupDropsPlaceholderClan() {
-        // isPlausibleText still accepts them; the chain filters them separately.
         assertTrue(LookupChain.isPlausibleText("No Clan"))
         assertTrue(ClanText.isNoClanPlaceholder(LookupChain.cleanOcrName("  No Clan ")))
     }
