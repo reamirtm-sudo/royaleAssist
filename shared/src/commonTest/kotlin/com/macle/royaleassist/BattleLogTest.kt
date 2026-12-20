@@ -2,6 +2,9 @@ package com.macle.royaleassist
 
 import com.macle.royaleassist.lookup.ApiBattle
 import com.macle.royaleassist.lookup.ApiCard
+import com.macle.royaleassist.lookup.ApiIconUrls
+import com.macle.royaleassist.lookup.ApiPlayer
+import com.macle.royaleassist.lookup.OfficialApi.Companion.toStats
 import com.macle.royaleassist.lookup.BattleLog
 import com.macle.royaleassist.settings.OverlayPrefs
 import kotlinx.serialization.json.Json
@@ -49,6 +52,26 @@ class BattleLogTest {
         assertEquals(listOf(11, 11), b.cards.map { it.level })
         assertEquals("https://x/fc-evo.png", b.cards[1].iconUrl)
         assertEquals(1793102400L, b.time)
+    }
+
+    @Test
+    fun officialPlayerCurrentDeckKeepsCardImagesAndCanBeUsedAsFallback() {
+        val current = listOf(
+            ApiCard("Hog Rider", level = 9, maxLevel = 12, iconUrls = ApiIconUrls(medium = "https://x/hog.png")),
+            ApiCard(
+                "Firecracker", level = 11, maxLevel = 14, evolutionLevel = 1,
+                iconUrls = ApiIconUrls(medium = "https://x/fc.png", evolutionMedium = "https://x/fc-evo.png"),
+            ),
+        )
+        val stats = ApiPlayer(tag = "#98VQRGCQ", name = "Macle", currentDeck = current).toStats()
+
+        assertEquals(listOf("Hog Rider", "Firecracker"), stats.deck)
+        assertEquals(listOf(11, 11), stats.deckCards.map { it.level })
+        assertEquals("https://x/fc-evo.png", stats.deckCards[1].iconUrl)
+
+        val eight = (stats.deckCards + List(6) { stats.deckCards.first() })
+        assertTrue(BattleLog.currentDeckFallback(eight).single().cards.size == 8)
+        assertTrue(BattleLog.currentDeckFallback(stats.deckCards).isEmpty())
     }
 
     @Test

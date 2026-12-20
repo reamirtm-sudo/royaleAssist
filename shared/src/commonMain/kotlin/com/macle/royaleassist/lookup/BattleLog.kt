@@ -82,15 +82,29 @@ object BattleLog {
         val wanted = tagNoHash(tag)
         return battles.mapNotNull { b ->
             val me = (b.team + b.opponent).firstOrNull { tagNoHash(it.tag) == wanted } ?: b.team.firstOrNull() ?: return@mapNotNull null
-            val cards = me.cards.take(8).map { c ->
-                val evo = (c.evolutionLevel ?: 0) > 0
-                val icon = if (evo) c.iconUrls?.evolutionMedium ?: c.iconUrls?.medium else c.iconUrls?.medium
-                DeckCard(c.name, apiDisplayLevel(c), icon, key = c.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'))
-            }
+            val cards = fromApiCards(me.cards)
             if (cards.isEmpty()) return@mapNotNull null
             val mode = b.gameMode?.name?.takeIf { b.type != "PvP" && it.isNotBlank() } ?: modeLabel(b.type)
             LastBattle(mode, parseApiTime(b.battleTime), cards, "Clash Royale API battle log")
         }
+    }
+
+    /** Convert API cards to the same icon/level model used by the battle and website sources. */
+    fun fromApiCards(cards: List<ApiCard>): List<DeckCard> = cards.take(8).map { c ->
+        val evolved = (c.evolutionLevel ?: 0) > 0
+        val icon = if (evolved) c.iconUrls?.evolutionMedium ?: c.iconUrls?.medium else c.iconUrls?.medium
+        DeckCard(
+            c.name,
+            apiDisplayLevel(c),
+            icon,
+            key = c.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'),
+        )
+    }
+
+    /** One clearly-labelled fallback deck from the official player's currentDeck field. */
+    fun currentDeckFallback(cards: List<DeckCard>): List<RecentDeck> {
+        val complete = cards.take(8)
+        return if (complete.size == 8) listOf(RecentDeck(complete, lastMode = "Current deck")) else emptyList()
     }
 
     /** Base card key: evolution ("-ev1") and hero ("-hero") variants count as the same card. */

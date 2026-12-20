@@ -45,6 +45,7 @@ class OfficialApi(private val http: HttpClients) {
             battleCount = battleCount,
             arena = arena?.name,
             deck = currentDeck.map { it.name },
+            deckCards = BattleLog.fromApiCards(currentDeck),
             source = "Clash Royale API",
         )
     }

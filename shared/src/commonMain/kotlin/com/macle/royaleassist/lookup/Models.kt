@@ -31,6 +31,8 @@ data class PlayerStats(
     /** Ranked league of the current season ("League 5" -> 5), from the royaleapi.com profile. */
     val league: Int? = null,
     val deck: List<String> = emptyList(),
+    /** Card images and levels from the official API current-deck field, used as a fallback. */
+    val deckCards: List<DeckCard> = emptyList(),
     /** Extra label/value pairs scraped from the RoyaleAPI profile page. */
     val extra: List<Pair<String, String>> = emptyList(),
     val source: String,

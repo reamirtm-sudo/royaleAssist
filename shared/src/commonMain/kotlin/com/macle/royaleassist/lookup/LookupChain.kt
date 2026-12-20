@@ -642,6 +642,10 @@ class LookupChain(
                 cache?.updateDecks(c.entity.tag, info.last, info.decks)
             }
             battleError = r.exceptionOrNull()?.message
+            if (decks.isEmpty()) {
+                decks = BattleLog.currentDeckFallback(c.stats.deckCards)
+                if (decks.isNotEmpty()) ctx.log("cache: using current deck from the official player profile")
+            }
         }
         cache?.touch(c.entity.tag, clock())
         return LookupResult(
@@ -704,6 +708,11 @@ class LookupChain(
             val b = async { if (ctx.wantDeck) fetchDecks(ctx, found.hit.tag) else null }
             s.await() to b.await()
         }
+        var recentDecks = battle?.getOrNull()?.decks.orEmpty()
+        if (recentDecks.isEmpty()) {
+            recentDecks = BattleLog.currentDeckFallback(stats.deckCards)
+            if (recentDecks.isNotEmpty()) ctx.log("battle: using current deck from the official player API as fallback")
+        }
         return LookupResult(
             query = ctx.name,
             clanQuery = ctx.clan,
@@ -717,7 +726,7 @@ class LookupChain(
             hint = ctx.hint,
             note = note,
             lastBattle = battle?.getOrNull()?.last,
-            recentDecks = battle?.getOrNull()?.decks.orEmpty(),
+            recentDecks = recentDecks,
             lastBattleError = battle?.exceptionOrNull()?.message,
             fetchedAt = clock(),
             log = ctx.log,
