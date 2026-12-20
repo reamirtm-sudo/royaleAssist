@@ -53,10 +53,10 @@ jobs:
         run: |
           APK="androidApp/build/outputs/apk/debug/androidApp-debug.apk"
           test -f "$APK"
-          cp "$APK" "androidApp/build/outputs/apk/debug/RoyaleAssist-v2.2.apk"
+          cp "$APK" "androidApp/build/outputs/apk/debug/RoyaleAssist-v2.3.apk"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: RoyaleAssist-v2.2
-          path: androidApp/build/outputs/apk/debug/RoyaleAssist-v2.2.apk
+          name: RoyaleAssist-v2.3
+          path: androidApp/build/outputs/apk/debug/RoyaleAssist-v2.3.apk
           if-no-files-found: error
