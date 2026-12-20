@@ -681,10 +681,26 @@ class OverlayService : Service() {
             val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback, vsScreen = autoVs) }
             val name = ocr.pick.name
             if (name == null) {
-                if (save) app.recorder.record(bmp, region, ocr, null, mapOf("capture" to tCapture, "ocr" to ocr.millis), "no name found")
+                val diagnosticNote = if (autoVs) {
+                    "automatic VS scan: opponent name not detected; OCR lines=${ocr.lines.size}; frame=${bmp.width}x${bmp.height}"
+                } else {
+                    "manual scan: no name found"
+                }
+                L.w("service: $diagnosticNote; picker=${ocr.pick.reason}")
+                if (save) app.recorder.record(
+                    bmp, region, ocr, null,
+                    mapOf("capture" to tCapture, "ocr" to ocr.millis),
+                    diagnosticNote,
+                )
                 val message = if (autoVs) "Opponent name was not detected on the VS screen. Try a manual scan after the battle starts." else "No name in the scan region. Long-press the bubble to adjust it."
                 showPanel(PanelState.NotFound(message, ocr.lines, ocr.pick), pinRequested = keepPinned)
                 return
+            }
+            if (autoVs) {
+                L.i(
+                    "auto-vs: opponent candidate='${name.text}' clan='${ocr.pick.clan?.text}' " +
+                        "confidence=${name.confidence} warmth=${name.warmth} box=${name.box}"
+                )
             }
             val tLookup0 = System.currentTimeMillis()
             val result = app.analyzer.lookupPick(ocr.pick)
@@ -712,7 +728,13 @@ class OverlayService : Service() {
                     "hit" to "false",
                     "stored" to (keys != null && result?.stats != null && result.strongMatch).toString(),
                 )
-                app.appScope.launch { app.recorder.record(bmp, region, ocr, result, timings, screenCache = screen) }
+                app.appScope.launch {
+                    app.recorder.record(
+                        bmp, region, ocr, result, timings,
+                        note = if (autoVs) "automatic VS opponent scan" else null,
+                        screenCache = screen,
+                    )
+                }
             }
             val found = result?.stats != null && result.strongMatch
             val possible = result
