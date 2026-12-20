@@ -260,6 +260,12 @@ class Analyzer(
         return chosen ?: line
     }
 
+    private suspend fun bestTesseract(crop: ArgbImage, mlKitConfidence: Float): LineReading? {
+        val bundled = tesseract.readLine(crop).firstOrNull { acceptTesseract(it, mlKitConfidence) }
+        if (bundled != null) return bundled
+        return tesseract.readLineExtended(crop).firstOrNull { acceptTesseract(it, mlKitConfidence) }
+    }
+
     private suspend fun applyTesseract(src: ArgbImage, lines0: List<OcrLine>, pick0: NamePick): Triple<List<OcrLine>, NamePick, Boolean> {
         var lines = lines0
         var pick = pick0
@@ -272,9 +278,9 @@ class Analyzer(
                 // in a script ML Kit cannot read (Arabic, Cyrillic). Read the strip above with Tesseract.
                 val above = regionAbove(name.box, src.width)
                 if (above != null) {
-                    val best = tesseract.readLine(src.crop(above.left, above.top, above.width, above.height))
-                        .firstOrNull()
-                    if (best != null && acceptTesseract(best, mlKitConfidence = 0f)) {
+                    val crop = src.crop(above.left, above.top, above.width, above.height)
+                    val best = bestTesseract(crop, mlKitConfidence = 0f)
+                    if (best != null) {
                         val tLine = OcrLine(best.text, above, best.confidence / 100f, "tesseract-${best.lang}")
                         lines = (lines + tLine).sortedBy { it.box.top }
                         pick = pick.copy(name = tLine, clan = name, reason = "Tesseract read a name above the only line")
@@ -284,8 +290,8 @@ class Analyzer(
                 }
             } else if (needsTesseract(name)) {
                 val (crop, _) = Preprocess.crop(src, name.box, 0.2f)
-                val best = tesseract.readLine(crop).firstOrNull()
-                if (best != null && acceptTesseract(best, name.confidence)) {
+                val best = bestTesseract(crop, name.confidence)
+                if (best != null) {
                     val tLine = OcrLine(best.text, name.box, best.confidence / 100f, "tesseract-${best.lang}")
                     lines = lines + tLine
                     pick = pick.copy(name = tLine, reason = "Tesseract replaced a weak reading")
@@ -386,12 +392,21 @@ class Analyzer(
          * script ML Kit lacks AND ML Kit's own reading was weak.
          */
         fun acceptTesseract(r: LineReading, mlKitConfidence: Float): Boolean {
-            val dominant = Scripts.dominant(r.text)
-            val fit = Scripts.fitFraction(r.text, "tesseract-${r.lang}")
-            if (Scripts.letterCount(r.text) < 2 || fit < 0.7) return false
-            return when (dominant) {
-                UScript.ARABIC -> r.confidence >= 55
-                UScript.CYRILLIC -> r.confidence >= 60 && mlKitConfidence < 0.5f
+            val expected = when (r.lang) {
+                "ara" -> UScript.ARABIC
+                "rus" -> UScript.CYRILLIC
+                "ell" -> UScript.GREEK
+                "heb" -> UScript.HEBREW
+                "tha" -> UScript.THAI
+                "ben" -> UScript.BENGALI
+                else -> return false
+            }
+            val fit = Scripts.fitFraction(r.text, "tesseract-" + r.lang)
+            if (Scripts.letterCount(r.text) < 2 || fit < 0.7 || Scripts.dominant(r.text) != expected) return false
+            return when (r.lang) {
+                "ara" -> r.confidence >= 55
+                "rus" -> r.confidence >= 60 && mlKitConfidence < 0.5f
+                "ell", "heb", "tha", "ben" -> r.confidence >= 55
                 else -> false
             }
         }

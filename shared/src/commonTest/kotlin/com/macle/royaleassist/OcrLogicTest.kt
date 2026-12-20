@@ -4,6 +4,7 @@ import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.LineMerger
 import com.macle.royaleassist.ocr.NamePicker
 import com.macle.royaleassist.ocr.OcrLine
+import com.macle.royaleassist.ocr.Scripts
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -46,6 +47,16 @@ class OcrLogicTest {
         assertTrue(weird.bottom > weird.top && weird.right > weird.left)
         assertEquals(2f, com.macle.royaleassist.pipeline.Analyzer.regionScale(box))
         assertEquals(3f, com.macle.royaleassist.pipeline.Analyzer.regionScale(Box(0, 0, 400, 120)))
+    }
+
+    @Test
+    fun extendedTesseractScriptsAreClassifiedSeparatelyFromLatin() {
+        assertTrue(Scripts.fitFraction("Ελληνικά", "tesseract-ell") > 0.95)
+        assertTrue(Scripts.fitFraction("שלום", "tesseract-heb") > 0.95)
+        assertTrue(Scripts.fitFraction("ภาษาไทย", "tesseract-tha") > 0.95)
+        assertTrue(Scripts.fitFraction("বাংলা", "tesseract-ben") > 0.95)
+        assertEquals(0.0, Scripts.fitFraction("שלום", "latin"))
+        assertEquals(0.0, Scripts.fitFraction("বাংলা", "latin"))
     }
 
     @Test

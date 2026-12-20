@@ -29,6 +29,9 @@ interface TextRecognizerBackend {
 
 /** Second-opinion reader for a single name line (Tesseract in the Android app, for scripts ML Kit lacks). */
 interface LineReader {
-    /** Every reading of [crop], best first. */
+    /** Fast bundled fallback models (Arabic and Cyrillic on Android), best first. */
     suspend fun readLine(crop: ArgbImage): List<LineReading>
+
+    /** Optional extended-script fallback. Platforms without extra models may use the default. */
+    suspend fun readLineExtended(crop: ArgbImage): List<LineReading> = readLine(crop)
 }

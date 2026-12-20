@@ -63,6 +63,10 @@ object Scripts {
             "devanagari" -> setOf(UScript.DEVANAGARI)
             "tesseract-ara" -> setOf(UScript.ARABIC)
             "tesseract-rus" -> setOf(UScript.CYRILLIC)
+            "tesseract-ell" -> setOf(UScript.GREEK)
+            "tesseract-heb" -> setOf(UScript.HEBREW)
+            "tesseract-tha" -> setOf(UScript.THAI)
+            "tesseract-ben" -> setOf(UScript.BENGALI)
             else -> setOf(UScript.LATIN, UScript.GREEK)
         }
         var letters = 0
