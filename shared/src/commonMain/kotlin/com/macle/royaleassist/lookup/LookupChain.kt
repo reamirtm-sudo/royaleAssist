@@ -118,30 +118,63 @@ class LookupChain(
             responses.flatMap { it.second }
         },
         Strategy("L2p RoyaleAPI prefix search", web = true) { ctx ->
-            // RoyaleAPI matches word prefixes (not substrings), and long or misread names return
-            // nothing. Shorter prefixes of the OCR reading still reach the player; candidates are
-            // then ranked by (jamo-aware) similarity and clan.
+            // RoyaleAPI matches word prefixes (not substrings). Try up to two prefixes at once,
+            // then stop as soon as the batch contains a strong match.
             val prefixes = progressivePrefixes(ctx.name)
             if (ctx.candidates.isNotEmpty() || prefixes.isEmpty()) {
                 emptyList()
             } else {
                 val out = mutableListOf<PlayerHit>()
-                for (q in prefixes) {
-                    val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(q, exact = false))
-                    ctx.log("  prefix '$q': ${rows.size} rows")
-                    out += rows
-                    if (rows.any { ctx.strong(ctx.sc(it)) }) break
+                for (batch in prefixes.chunked(FALLBACK_SEARCH_CONCURRENCY)) {
+                    val responses = coroutineScope {
+                        batch.map { q ->
+                            async {
+                                try {
+                                    Triple(q, searchRows(ctx, RoyaleApiWeb.searchUrl(q, exact = false)), null as Exception?)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Triple(q, emptyList(), e)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    responses.forEach { (q, rows, failure) ->
+                        if (failure is CloudflareBlockedException) ctx.cloudflareBlocked = true
+                        ctx.log("  prefix '$q': ${rows.size} rows" + (failure?.let { " (failed: ${it.message})" } ?: ""))
+                        out += rows
+                    }
+                    if (ctx.cloudflareBlocked || out.any { ctx.strong(ctx.sc(it)) }) break
                 }
                 out
             }
         },
         Strategy("L2v RoyaleAPI search with OCR fixes", web = true) { ctx ->
+            // OCR correction queries are independent; run them in small batches to avoid serial waits.
+            val variants = ocrVariants(ctx.name).take(4)
             val out = mutableListOf<PlayerHit>()
-            for (v in ocrVariants(ctx.name).take(4)) {
-                val rows = searchRows(ctx, RoyaleApiWeb.searchUrl(v, exact = false))
-                ctx.log("  variant '$v': ${rows.size} rows")
-                out += rows
-                if (rows.any { ctx.strong(ctx.sc(it)) || ctx.strong(ctx.sc(it, v)) }) break
+            for (batch in variants.chunked(FALLBACK_SEARCH_CONCURRENCY)) {
+                val responses = coroutineScope {
+                    batch.map { v ->
+                        async {
+                            try {
+                                Triple(v, searchRows(ctx, RoyaleApiWeb.searchUrl(v, exact = false)), null as Exception?)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Triple(v, emptyList(), e)
+                            }
+                        }
+                    }.awaitAll()
+                }
+                var strongInBatch = false
+                responses.forEach { (v, rows, failure) ->
+                    if (failure is CloudflareBlockedException) ctx.cloudflareBlocked = true
+                    ctx.log("  variant '$v': ${rows.size} rows" + (failure?.let { " (failed: ${it.message})" } ?: ""))
+                    out += rows
+                    if (rows.any { ctx.strong(ctx.sc(it)) || ctx.strong(ctx.sc(it, v)) }) strongInBatch = true
+                }
+                if (ctx.cloudflareBlocked || strongInBatch) break
             }
             out
         },
@@ -166,7 +199,8 @@ class LookupChain(
                 val ranked = (tagged + fromHits + rankClanCards(cards, clan)).distinctBy { it.first }.take(limit)
                 ctx.log("  ${cards.size} clans found by name, ${fromHits.map { it.first }.distinct().size} from search hits, checking ${ranked.size}${if (wide) " (short/decorated name)" else ""}")
                 val out = mutableListOf<PlayerHit>()
-                for (batch in ranked.chunked(if (wide) CLAN_PAGE_CONCURRENCY else 1)) {
+                // Even ordinary clan lookups use two requests per batch; wide searches keep four.
+                for (batch in ranked.chunked(if (wide) CLAN_PAGE_CONCURRENCY else DEFAULT_CLAN_PAGE_CONCURRENCY)) {
                     val pages = coroutineScope {
                         batch.map { (tag, cName) ->
                             async {
@@ -859,6 +893,8 @@ class LookupChain(
         /** Short (<= 4 characters) or emoji-decorated names: the name search is hopeless, check many clans. */
         const val MAX_CLAN_PAGES_WIDE = 20
         const val CLAN_PAGE_CONCURRENCY = 4
+        const val DEFAULT_CLAN_PAGE_CONCURRENCY = 2
+        const val FALLBACK_SEARCH_CONCURRENCY = 2
         const val MIN_NAME_SIM = 0.72
         const val MAX_CLAN_PAGES = 6
         /** A clan tag written in the clan slot, e.g. "Klan: #GORGQPCJ" or "Clan #GVGVVGUO". */
