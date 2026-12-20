@@ -38,7 +38,7 @@ class NoClanTest {
         assertEquals("glopezzz", p.name?.text)
         assertNull(p.clan)
         // A lone placeholder is not picked as the name.
-        assertNull(NamePicker.pick(listOf(l("클랜 없음", 100, 100, 300, 160))).name)
+        assertNull(NamePicker.pick(listOf(l("ไม่มีแคลน", 100, 100, 300, 160))).name)
     }
 
     @Test

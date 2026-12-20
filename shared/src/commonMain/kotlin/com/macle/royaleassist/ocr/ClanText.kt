@@ -2,14 +2,17 @@ package com.macle.royaleassist.ocr
 
 import com.macle.royaleassist.lookup.StringSim
 
-/** Text the game shows in the clan slot when the player has no clan, in the UI languages seen so far. */
+/** Text shown in the clan slot when the player has no clan, across supported game locales. */
 object ClanText {
     private val PLACEHOLDERS = listOf(
-        "No Clan", "클랜 없음", "無部落", "无部落", "Klan yok", "クランなし", "Sin clan", "Sans clan", "Kein Clan",
-        "Nessun clan", "Sem clã", "Нет клана", "Không có Hội", "لا عشيرة",
+        "No Clan", "Pas de clan", "Kein Clan", "Sin clan", "Nessun clan", "Sem clã",
+        "Geen clan", "Ingen klan", "Klan yok", "Не в клане", "Нет клана",
+        "Không có Hội", "لا عشيرة", "لا توجد قبيلة", "بدون قبیله",
+        "Tidak ada Klan", "Tiada Klan", "ไม่มีแคลน",
+        "클랜 없음", "無部落", "无部落", "クランなし",
     ).map { StringSim.compact(it) }.toSet()
 
-    /** True for "No Clan", "클랜 없음", "無部落", "Klan yok", "クランなし" and close OCR readings of them. */
+    /** True for localized no-clan labels and close OCR readings of them. */
     fun isNoClanPlaceholder(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         val c = StringSim.compact(text)
