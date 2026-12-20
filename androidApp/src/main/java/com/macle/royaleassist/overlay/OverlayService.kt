@@ -40,6 +40,7 @@ import com.macle.royaleassist.ocr.Box
 import com.macle.royaleassist.ocr.NamePicker
 import com.macle.royaleassist.ocr.NamePick
 import com.macle.royaleassist.ocr.OcrLine
+import com.macle.royaleassist.ocr.ScanRegion
 import com.macle.royaleassist.ocr.VsScreenDetector
 import com.macle.royaleassist.image.toArgbImage
 import com.macle.royaleassist.settings.OverlayPrefs
@@ -591,7 +592,7 @@ class OverlayService : Service() {
                                 if (!wasVsScreen) {
                                     wasVsScreen = true
                                     L.i("auto-vs: VS intro detected; starting opponent scan")
-                                    onBubbleTap()
+                                    onBubbleTap(autoVs = true)
                                 }
                             } else {
                                 // A single missed OCR frame must not re-arm the same intro.
@@ -613,7 +614,7 @@ class OverlayService : Service() {
         L.i("auto-vs: watcher started")
     }
 
-    private fun onBubbleTap() {
+    private fun onBubbleTap(autoVs: Boolean = false) {
         if (job?.isActive == true) return
         if (app.ownScreensResumed > 0) {
             // Our own setup/history screen is in front: reading it would "find" players named
@@ -629,10 +630,10 @@ class OverlayService : Service() {
             startActivity(ConsentActivity.intent(this))
             return
         }
-        job = scope.launch { runScan() }
+        job = scope.launch { runScan(autoVs) }
     }
 
-    private suspend fun runScan() {
+    private suspend fun runScan(autoVs: Boolean = false) {
         busy.value = true
         val keepPinned = pinned.value
         try {
@@ -649,14 +650,14 @@ class OverlayService : Service() {
                 return
             }
             val tCapture = System.currentTimeMillis() - t0
-            val region = app.settings.currentScanRegion()
+            val region = if (autoVs) ScanRegion(0f, 0f, 1f, 1f) else app.settings.currentScanRegion()
             val save = app.settings.saveScans.first()
             lastScreenKeys = null
             // Same screen as an earlier tap (same name/clan pixels)? Show that result at once.
             val tHash0 = System.currentTimeMillis()
             // The shared code works on plain ARGB pixels; one copy of the frame serves the hash, OCR and keys.
             val frame = withContext(Dispatchers.Default) { bmp.toArgbImage() }
-            val hit = try {
+            val hit = if (autoVs) null else try {
                 withContext(Dispatchers.Default) { app.screenCache.find(frame) }
             } catch (e: CancellationException) {
                 throw e
@@ -671,12 +672,13 @@ class OverlayService : Service() {
             } else if (hit != null) {
                 L.w("service: ignored unverified screenshot-cache entry for #${hit.entity.tag}; running OCR again")
             }
-            val fallback = app.settings.fullScreenFallback.first()
-            val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback) }
+            val fallback = autoVs || app.settings.fullScreenFallback.first()
+            val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback, vsScreen = autoVs) }
             val name = ocr.pick.name
             if (name == null) {
                 if (save) app.recorder.record(bmp, region, ocr, null, mapOf("capture" to tCapture, "ocr" to ocr.millis), "no name found")
-                showPanel(PanelState.NotFound("No name in the scan region. Long-press the bubble to adjust it.", ocr.lines), pinRequested = keepPinned)
+                val message = if (autoVs) "Opponent name was not detected on the VS screen. Try a manual scan after the battle starts." else "No name in the scan region. Long-press the bubble to adjust it."
+                showPanel(PanelState.NotFound(message, ocr.lines, ocr.pick), pinRequested = keepPinned)
                 return
             }
             val tLookup0 = System.currentTimeMillis()
