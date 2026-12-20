@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
@@ -580,6 +581,7 @@ class OverlayService : Service() {
                         setOverlaysVisible(true)
                     }
                     if (frame != null) {
+                        var transferredToScan = false
                         try {
                             // Latin-only OCR is the cheap probe. Full multilingual OCR and the
                             // RoyaleAPI lookup run only after the central VS marker is detected.
@@ -591,8 +593,8 @@ class OverlayService : Service() {
                                 consecutiveNonVsSamples = 0
                                 if (!wasVsScreen) {
                                     wasVsScreen = true
-                                    L.i("auto-vs: VS intro detected; starting opponent scan")
-                                    onBubbleTap(autoVs = true)
+                                    L.i("auto-vs: VS intro detected; scanning the same captured frame")
+                                    transferredToScan = onBubbleTap(autoVs = true, capturedFrame = frame)
                                 }
                             } else {
                                 // A single missed OCR frame must not re-arm the same intro.
@@ -604,7 +606,7 @@ class OverlayService : Service() {
                         } catch (e: Exception) {
                             L.w("auto-vs: OCR probe failed: ${e.message}")
                         } finally {
-                            frame.recycle()
+                            if (!transferredToScan) frame.recycle()
                         }
                     }
                 }
@@ -614,32 +616,35 @@ class OverlayService : Service() {
         L.i("auto-vs: watcher started")
     }
 
-    private fun onBubbleTap(autoVs: Boolean = false) {
-        if (job?.isActive == true) return
+    private fun onBubbleTap(autoVs: Boolean = false, capturedFrame: Bitmap? = null): Boolean {
+        if (job?.isActive == true) return false
         if (app.ownScreensResumed > 0) {
             // Our own setup/history screen is in front: reading it would "find" players named
             // "Overlay" or "Permissions".
             L.i("service: own screen in front, not scanning")
             showPanel(PanelState.NotFound("Open the game first: royaleAssist is on screen."))
-            return
+            return false
         }
         if (regionRoot != null) removeRegionWindow()
         if (!capturer.isActive) {
             L.i("service: no projection, asking for consent")
             pendingCapture = true
             startActivity(ConsentActivity.intent(this))
-            return
+            return false
         }
-        job = scope.launch { runScan(autoVs) }
+        job = scope.launch { runScan(autoVs, capturedFrame) }
+        return true
     }
 
-    private suspend fun runScan(autoVs: Boolean = false) {
+    private suspend fun runScan(autoVs: Boolean = false, capturedFrame: Bitmap? = null) {
         busy.value = true
         val keepPinned = pinned.value
         try {
             val exclude = bubbleBox()
             val t0 = System.currentTimeMillis()
-            val bmp = capturer.capture {
+            // The watcher already captured the VS intro. Reusing that exact frame avoids
+            // losing the opponent banner during the transition animation before a second capture.
+            val bmp = capturedFrame ?: capturer.capture {
                 setOverlaysVisible(false)
                 awaitFrame(); awaitFrame()
                 delay(40)
@@ -649,7 +654,7 @@ class OverlayService : Service() {
                 showPanel(PanelState.NotFound("Could not grab the screen. Tap the bubble to try again."))
                 return
             }
-            val tCapture = System.currentTimeMillis() - t0
+            val tCapture = if (capturedFrame != null) 0L else System.currentTimeMillis() - t0
             val region = if (autoVs) ScanRegion(0f, 0f, 1f, 1f) else app.settings.currentScanRegion()
             val save = app.settings.saveScans.first()
             lastScreenKeys = null
