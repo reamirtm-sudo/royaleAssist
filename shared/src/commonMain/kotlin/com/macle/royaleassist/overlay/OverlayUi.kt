@@ -278,7 +278,7 @@ fun Panel(
     if (deckOnly && state is PanelState.Result) {
         // Minimal transient deck card: the matched name, then one deck (newest first). With
         // several decks, arrows beside the grid step through them. Tap the card to pin it.
-        val mini = RoundedCornerShape(8.dp)
+        val mini = RoundedCornerShape(16.dp)
         val paged = decks.size > 1 && onDeckStep != null
         val counted = decks.size > 1 && (paged || deckCounter)
         val page = deckPageIndex(deckIndex, decks.size)
@@ -291,8 +291,8 @@ fun Panel(
                 .width(miniDeckWidthDp(iconDp, paged).dp)
                 .graphicsLayer { this.alpha = alpha }
                 .clip(mini)
-                .background(Royal.Night.copy(alpha = 0.55f))
-                .border(1.dp, Royal.Gold.copy(alpha = 0.3f), mini)
+                .background(Color(0xE6101216))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), mini)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onPin)
                 .padding(MINI_DECK_GAP)
         ) {
@@ -403,7 +403,8 @@ fun Panel(
 @Composable
 private fun MiniNameLine(name: String, clan: String?, guess: Boolean) {
     val text = buildAnnotatedString {
-        withStyle(SpanStyle(color = Royal.Elixir, fontWeight = FontWeight.SemiBold)) { append(name) }
+        if (!guess) withStyle(SpanStyle(color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)) { append("\u2713 ") }
+        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) { append(name) }
         if (clan != null) withStyle(SpanStyle(color = Royal.Mist)) { append("  \u00b7  $clan") }
         if (guess) withStyle(SpanStyle(color = Royal.Gold)) { append("  ?") }
     }

@@ -411,6 +411,7 @@ class LookupChain(
             val strongs = ctx.candidates.values.filter { ctx.strong(it) }
             if (strongs.isNotEmpty()) return decide(ctx, strongs, strategy.id)
         }
+        confirmByTrophies(ctx)?.let { return finish(ctx, it, "clan + trophies", alternatives(ctx, it), strong = true) }
         val best0 = ctx.candidates.values.maxByOrNull { it.score }
         if (best0 != null && best0.nameSim >= MIN_NAME_SIM) {
             ctx.log("no strong match; using best weak candidate ${describe(best0)}")
@@ -442,6 +443,27 @@ class LookupChain(
      * 3. Otherwise the most recently active player is a best guess (never cached as the answer for
      *    this reading) with the others listed.
      */
+    /** A misread name: same clan and exactly the trophies on screen identify the player. */
+    private suspend fun confirmByTrophies(ctx: Ctx): Scored? {
+        val shown = ctx.hint.trophies ?: return null
+        if (ctx.clan == null) return null
+        val near = ctx.candidates.values
+            .filter { it.clanSim >= 1.0 && it.nameSim >= 0.7 }
+            .sortedByDescending { it.nameSim }
+            .take(3)
+        val same = near.filter {
+            try {
+                fetchStats(ctx, it.hit).trophies == shown
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ctx.log("  trophy check #${it.hit.tag} failed: ${e.message}")
+                false
+            }
+        }
+        return same.singleOrNull()
+    }
+
     private suspend fun decide(ctx: Ctx, strongs: List<Scored>, strategy: String): LookupResult {
         val best = strongs.maxBy { it.score }
         val tied = strongs.filter { it.score >= best.score - TIE_MARGIN }.sortedByDescending { it.score }

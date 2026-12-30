@@ -1,5 +1,7 @@
 package com.macle.royaleassist.overlay
 
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -65,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -99,6 +102,11 @@ class OverlayService : Service() {
     private var regionRoot: View? = null
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private var panelParams: WindowManager.LayoutParams? = null
+    /** -1 stashed at the left edge, 1 at the right edge, 0 fully visible. */
+    private var tuckedSide = 0
+    /** Window x of the fully visible panel. */
+    private var homeX = 0
+    private var slide: ValueAnimator? = null
 
     private val panel = MutableStateFlow<PanelState>(PanelState.Hidden)
     private val pinned = MutableStateFlow(false)
@@ -336,9 +344,13 @@ class OverlayService : Service() {
         panel.value = state
         if (state is PanelState.Hidden) { removePanel(); return }
         pinned.value = pin
+        val wasTucked = tuckedSide != 0
+        tuckedSide = 0
         if (panelRoot == null) {
-            val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
-            panelParams = params
+            val params = overlayParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            )
             val view = composeView {
                 val s by panel.collectAsState()
                 val isPinned by pinned.collectAsState()
@@ -367,12 +379,69 @@ class OverlayService : Service() {
                 }
             }
             positionPanel(params)
-            wm.addView(view, params)
-            panelRoot = view
+            val root = SwipeFrame(this, { tuckedSide != 0 }, ::dragPanel, ::releasePanel)
+            // Compose looks for its lifecycle owner on the window's root view.
+            owners.remove(view)?.let { owners[root] = it; it.attach(root) }
+            root.addView(view)
+            root.alpha = 0f
+            root.scaleX = 0.8f
+            root.scaleY = 0.8f
+            wm.addView(root, params)
+            panelRoot = root
+            root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220)
+                .setInterpolator(DecelerateInterpolator()).start()
         } else {
             positionPanel()
+            if (wasTucked) slideTo(homeX)
         }
         if (!pin) scheduleHide()
+    }
+
+    /** Moves the panel with the finger. */
+    private fun dragPanel(totalDx: Int) {
+        val p = panelParams ?: return
+        slide?.cancel()
+        hideJob?.cancel()
+        p.x = (if (tuckedSide == 0) homeX else tuckedX(tuckedSide)) + totalDx
+        updatePanelWindow()
+    }
+
+    /** Finger lifted: stash at the edge it was swiped to, or bring it back. */
+    private fun releasePanel(totalDx: Int) {
+        val p = panelParams ?: return
+        val enough = abs(totalDx) > p.width / 4
+        if (tuckedSide == 0 && enough) {
+            tuckedSide = if (totalDx < 0) -1 else 1
+            pinPanel() // a stashed panel must not time out
+            slideTo(tuckedX(tuckedSide))
+        } else if (tuckedSide != 0 && (totalDx == 0 || totalDx * tuckedSide < 0)) {
+            tuckedSide = 0
+            slideTo(homeX)
+        } else {
+            slideTo(if (tuckedSide == 0) homeX else tuckedX(tuckedSide))
+            scheduleHide()
+        }
+    }
+
+    private fun tuckedX(side: Int): Int {
+        val peek = dp(22)
+        return if (side < 0) peek - (panelParams?.width ?: 0) else resources.displayMetrics.widthPixels - peek
+    }
+
+    private fun slideTo(x: Int) {
+        val p = panelParams ?: return
+        slide?.cancel()
+        slide = ValueAnimator.ofInt(p.x, x).apply {
+            duration = 200
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { p.x = it.animatedValue as Int; updatePanelWindow() }
+            start()
+        }
+    }
+
+    private fun updatePanelWindow() {
+        val p = panelParams ?: return
+        panelRoot?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, p) }
     }
 
     /** (Re)starts the auto-hide timer for the shown, unpinned panel. */
@@ -433,6 +502,8 @@ class OverlayService : Service() {
             p.y = if (below + scaledDp(300) <= dm.heightPixels) below
             else (bubbleParams.y - scaledDp(300) - gap).coerceAtLeast(0)
         }
+        homeX = p.x
+        if (tuckedSide != 0) p.x = tuckedX(tuckedSide)
         panelRoot?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, p) }
     }
 
@@ -447,10 +518,14 @@ class OverlayService : Service() {
 
     private fun removePanel() {
         hideJob?.cancel()
-        removeWindow(panelRoot)
+        slide?.cancel()
+        val closing = panelRoot
         panelRoot = null
         panelParams = null
+        tuckedSide = 0
         pinned.value = false
+        closing?.animate()?.alpha(0f)?.scaleX(0.8f)?.scaleY(0.8f)?.setDuration(160)
+            ?.withEndAction { removeWindow(closing) }?.start()
     }
 
     /** Full-display window: same pixel grid as the capture, including status bar and cutout. */
@@ -869,6 +944,8 @@ class OverlayService : Service() {
     override fun onDestroy() {
         scope.cancel()
         capturer.shutdown()
+        removeWindow(panelRoot) // no close animation while the service dies
+        panelRoot = null
         removePanel()
         removeRegionWindow()
         removeWindow(bubbleRoot)
