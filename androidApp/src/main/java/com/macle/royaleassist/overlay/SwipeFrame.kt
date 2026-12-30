@@ -10,14 +10,16 @@ import android.widget.FrameLayout
 import kotlin.math.abs
 
 /**
- * Holds the deck panel. A horizontal swipe drags it (to stash it at a screen edge); vertical moves and
- * taps still reach the buttons inside. While [tucked], any touch pulls it back.
+ * Holds the deck panel. It can be dragged anywhere (past a side edge it is stashed); taps still reach
+ * the buttons inside. When not [freeDrag] (a scrollable card) only sideways moves drag.
+ * While [tucked], any touch pulls it back.
  */
 class SwipeFrame(
     context: Context,
     private val tucked: () -> Boolean,
-    private val onDrag: (totalDx: Int) -> Unit,
-    private val onRelease: (totalDx: Int) -> Unit,
+    private val freeDrag: () -> Boolean,
+    private val onDrag: (totalDx: Int, totalDy: Int) -> Unit,
+    private val onRelease: (totalDx: Int, totalDy: Int) -> Unit,
 ) : FrameLayout(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -32,7 +34,8 @@ class SwipeFrame(
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = abs(ev.rawX - downX)
-                if (dx > slop && dx > abs(ev.rawY - downY)) dragging = true
+                val dy = abs(ev.rawY - downY)
+                if (freeDrag() && (dx > slop || dy > slop) || dx > slop && dx > dy) dragging = true
             }
         }
         return dragging
@@ -41,14 +44,15 @@ class SwipeFrame(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val dx = (ev.rawX - downX).toInt()
+        val dy = (ev.rawY - downY).toInt()
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = ev.rawX; downY = ev.rawY; dragging = false }
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging && abs(dx) > slop) dragging = true
-                if (dragging) onDrag(dx)
+                if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                if (dragging) onDrag(dx, dy)
             }
-            MotionEvent.ACTION_UP -> { onRelease(if (dragging) dx else 0); dragging = false }
-            MotionEvent.ACTION_CANCEL -> { onRelease(0); dragging = false }
+            MotionEvent.ACTION_UP -> { if (dragging) onRelease(dx, dy) else onRelease(0, 0); dragging = false }
+            MotionEvent.ACTION_CANCEL -> { onRelease(0, 0); dragging = false }
         }
         return true
     }

@@ -305,6 +305,17 @@ fun Panel(
                 Box(Modifier.weight(1f)) {
                     nameLine?.let { (name, clan) -> MiniNameLine(name, clan, guess = r?.strongMatch == false) }
                 }
+                val costs = decks.getOrNull(page)?.cards?.mapNotNull { it.elixir }.orEmpty()
+                if (costs.size == 8) {
+                    val tenths = (costs.sum() * 10 + 4) / 8
+                    Text(
+                        "\uD83D\uDCA7${tenths / 10}.${tenths % 10}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+                        color = Color(0xFFE879F9),
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
                 if (counted) {
                     Text(
                         "${page + 1}/${decks.size}",
@@ -385,7 +396,7 @@ fun Panel(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.candidates.take(4).forEach { candidate ->
                                 PillButton(
-                                    "${candidate.name} · #${candidate.tag}",
+                                    "${candidate.name} · ${candidate.clanName ?: "#${candidate.tag}"}",
                                     primary = false,
                                 ) { onPickCandidate(candidate) }
                             }

@@ -98,6 +98,7 @@ object BattleLog {
             apiDisplayLevel(c),
             icon,
             key = c.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'),
+            elixir = c.elixirCost,
         )
     }
 

@@ -100,6 +100,8 @@ data class DeckCard(
     val iconUrl: String?,
     /** Card key ("hog-rider", "knight-hero", "tesla-ev1"); null for old cache entries. */
     val key: String? = null,
+    /** Elixir cost when the source reports it (official API). */
+    val elixir: Int? = null,
 )
 
 /**
@@ -175,6 +177,7 @@ data class ApiCard(
     val maxLevel: Int? = null,
     val evolutionLevel: Int? = null,
     val iconUrls: ApiIconUrls? = null,
+    val elixirCost: Int? = null,
 )
 
 @Serializable

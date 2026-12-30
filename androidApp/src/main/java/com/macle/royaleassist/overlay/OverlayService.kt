@@ -106,6 +106,9 @@ class OverlayService : Service() {
     private var tuckedSide = 0
     /** Window x of the fully visible panel. */
     private var homeX = 0
+    private var homeY = 0
+    /** Where the user left the panel; null fields mean "next to the bubble". */
+    private val panelSpot by lazy { getSharedPreferences("overlay_panel", MODE_PRIVATE) }
     private var slide: ValueAnimator? = null
 
     private val panel = MutableStateFlow<PanelState>(PanelState.Hidden)
@@ -379,7 +382,7 @@ class OverlayService : Service() {
                 }
             }
             positionPanel(params)
-            val root = SwipeFrame(this, { tuckedSide != 0 }, ::dragPanel, ::releasePanel)
+            val root = SwipeFrame(this, { tuckedSide != 0 }, { isMiniDeck() }, ::dragPanel, ::releasePanel)
             // Compose looks for its lifecycle owner on the window's root view.
             owners.remove(view)?.let { owners[root] = it; it.attach(root) }
             root.addView(view)
@@ -398,30 +401,46 @@ class OverlayService : Service() {
     }
 
     /** Moves the panel with the finger. */
-    private fun dragPanel(totalDx: Int) {
+    private fun dragPanel(totalDx: Int, totalDy: Int) {
         val p = panelParams ?: return
         slide?.cancel()
         hideJob?.cancel()
         p.x = (if (tuckedSide == 0) homeX else tuckedX(tuckedSide)) + totalDx
+        p.y = (homeY + totalDy).coerceIn(0, maxPanelY())
         updatePanelWindow()
     }
 
-    /** Finger lifted: stash at the edge it was swiped to, or bring it back. */
-    private fun releasePanel(totalDx: Int) {
+    /** Finger lifted: leave it there, stash it if pushed past a side edge, or unstash it. */
+    private fun releasePanel(totalDx: Int, totalDy: Int) {
         val p = panelParams ?: return
-        val enough = abs(totalDx) > p.width / 4
-        if (tuckedSide == 0 && enough) {
-            tuckedSide = if (totalDx < 0) -1 else 1
+        val screen = resources.displayMetrics.widthPixels
+        if (tuckedSide != 0) {
+            if (totalDx == 0 && totalDy == 0 || totalDx * tuckedSide < 0) {
+                tuckedSide = 0
+                slideTo(homeX)
+            } else {
+                homeY = p.y
+                slideTo(tuckedX(tuckedSide))
+            }
+            return
+        }
+        homeY = p.y
+        val past = p.width / 4
+        val side = if (p.x < -past) -1 else if (p.x + p.width > screen + past) 1 else 0
+        if (side != 0) {
+            tuckedSide = side
+            homeX = if (side < 0) 0 else (screen - p.width).coerceAtLeast(0)
             pinPanel() // a stashed panel must not time out
-            slideTo(tuckedX(tuckedSide))
-        } else if (tuckedSide != 0 && (totalDx == 0 || totalDx * tuckedSide < 0)) {
-            tuckedSide = 0
-            slideTo(homeX)
+            slideTo(tuckedX(side))
         } else {
-            slideTo(if (tuckedSide == 0) homeX else tuckedX(tuckedSide))
+            homeX = p.x.coerceIn(0, (screen - p.width).coerceAtLeast(0))
+            slideTo(homeX)
             scheduleHide()
         }
+        if (totalDx != 0 || totalDy != 0) panelSpot.edit().putInt("x", homeX).putInt("y", homeY).apply()
     }
+
+    private fun maxPanelY() = (resources.displayMetrics.heightPixels - (panelRoot?.height ?: 0)).coerceAtLeast(0)
 
     private fun tuckedX(side: Int): Int {
         val peek = dp(22)
@@ -502,7 +521,12 @@ class OverlayService : Service() {
             p.y = if (below + scaledDp(300) <= dm.heightPixels) below
             else (bubbleParams.y - scaledDp(300) - gap).coerceAtLeast(0)
         }
+        if (panelSpot.contains("x")) {
+            p.x = panelSpot.getInt("x", 0).coerceIn(0, (dm.widthPixels - p.width).coerceAtLeast(0))
+            p.y = panelSpot.getInt("y", 0).coerceIn(0, (dm.heightPixels - scaledDp(150)).coerceAtLeast(0))
+        }
         homeX = p.x
+        homeY = p.y
         if (tuckedSide != 0) p.x = tuckedX(tuckedSide)
         panelRoot?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, p) }
     }

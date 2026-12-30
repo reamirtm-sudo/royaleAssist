@@ -106,10 +106,21 @@ object StringSim {
         val nb = compact(b)
         if (na.isEmpty() || nb.isEmpty()) return if (a.trim() == b.trim() && a.isNotBlank()) 1.0 else 0.0
         if (na == nb) return 1.0
+        // A Cyrillic clan read by the Latin model: "рвота 73" comes out as "PBOTa 73".
+        if (hasCyrillic(na) != hasCyrillic(nb) && latinLookalike(na) == latinLookalike(nb)) return 1.0
         val s = similarity(a, b)
         if (na.contains(nb) || nb.contains(na)) return minOf(s, 0.6)
         return minOf(s, 0.94)
     }
+
+    private fun hasCyrillic(s: String) = s.any { it in '\u0400'..'\u04FF' }
+
+    private fun latinLookalike(s: String) = s.map { CYRILLIC_LOOKALIKES[it] ?: it }.joinToString("")
+
+    private val CYRILLIC_LOOKALIKES = mapOf(
+        'а' to 'a', 'в' to 'b', 'е' to 'e', 'к' to 'k', 'м' to 'm', 'н' to 'h', 'о' to 'o',
+        'р' to 'p', 'с' to 'c', 'т' to 't', 'у' to 'y', 'х' to 'x',
+    )
 
     /**
      * Similarity in [0,1] of two raw strings after normalisation (mean of Jaro-Winkler and

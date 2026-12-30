@@ -14,16 +14,16 @@ import androidx.compose.ui.unit.sp
 
 /** RoyaleAssist 2.0 visual system: midnight surfaces, electric violet and mint highlights. */
 object Royal {
-    val Night = Color(0xFF090B12)
-    val Navy = Color(0xFF141827)
-    val Slate = Color(0xFF293149)
-    val Gold = Color(0xFF9B8CFF)
-    val Parchment = Color(0xFFF5F4FF)
-    val Mist = Color(0xFFA3ABC0)
-    val Elixir = Color(0xFF63E6C5)
+    val Night = Color(0xFF0C0E11)
+    val Navy = Color(0xFF14171C)
+    val Slate = Color(0xFF262B33)
+    val Gold = Color(0xFF4ADE80)
+    val Parchment = Color(0xFFF5F7FA)
+    val Mist = Color(0xFF9AA3AF)
+    val Elixir = Color(0xFFE879F9)
     val Danger = Color(0xFFFF718B)
-    val SurfaceRaised = Color(0xFF1B2133)
-    val Border = Color(0xFF303951)
+    val SurfaceRaised = Color(0xFF1A1E24)
+    val Border = Color(0xFF2C323B)
 }
 
 private val Heavy = FontFamily.SansSerif

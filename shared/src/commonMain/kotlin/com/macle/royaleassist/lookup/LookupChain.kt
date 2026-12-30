@@ -10,6 +10,8 @@ import com.macle.royaleassist.text.UScript
 import com.macle.royaleassist.text.fmt2
 import com.macle.royaleassist.util.ConcurrentMap
 import com.macle.royaleassist.util.nowMillis
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -71,6 +73,8 @@ class LookupChain(
         val noClan get() = hint.noClan && clan == null
         val log = mutableListOf<String>()
         var cloudflareBlocked = false
+        /** Clan search page fetched alongside the name searches. */
+        var clanPage: String? = null
         val candidates = LinkedHashMap<String, Scored>()
         /** Profiles fetched for the tie-break, reused for the final stats. */
         val profiles = HashMap<String, PlayerStats>()
@@ -120,7 +124,7 @@ class LookupChain(
                     .map { it.hit.clanTag!! to (it.hit.clanName ?: clan) }
                 // The clan slot sometimes shows a tag ("Klan: #GORGQPCJ"): use it directly.
                 val tagged = CLAN_TAG_RE.find(clan)?.groupValues?.get(1)?.uppercase()?.let { listOf(it to clan) }.orEmpty()
-                val cards = if (tagged.isNotEmpty()) emptyList() else RoyaleApiWeb.parseClanCards(http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
+                val cards = if (tagged.isNotEmpty()) emptyList() else RoyaleApiWeb.parseClanCards(ctx.clanPage ?: http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
                 // Short or emoji-decorated names ("⚽JP⚽" read as "JP") cannot be found by name: check
                 // many more clans, exact clan-name matches first, then the biggest.
                 val wide = StringSim.compact(ctx.name).length <= 4 || ctx.hint.decorated
@@ -322,6 +326,18 @@ class LookupChain(
         // then process their results in the original order so candidate ranking stays deterministic.
         val initialStarted = clock()
         val initialAttempts = coroutineScope {
+            val clanName = ctx.clan
+            if (clanName != null && StringSim.normalize(clanName).length >= 2 && CLAN_TAG_RE.find(clanName) == null) {
+                launch {
+                    ctx.clanPage = try {
+                        withTimeoutOrNull(2500) { http.getHtml(RoyaleApiWeb.clanSearchUrl(clanName)) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null // the clan step fetches it again and reports the error
+                    }
+                }
+            }
             // Exact + fuzzy are enough for the common path. Defer symbol-normalized searches until
             // these fail to produce a strong match, rather than waiting for a third request every time.
             strategies.take(2).map { strategy ->
@@ -451,7 +467,7 @@ class LookupChain(
             .filter { it.clanSim >= 1.0 && it.nameSim >= 0.7 }
             .sortedByDescending { it.nameSim }
             .take(3)
-        val same = near.filter {
+        return near.firstOrNull {
             try {
                 fetchStats(ctx, it.hit).trophies == shown
             } catch (e: CancellationException) {
@@ -461,7 +477,6 @@ class LookupChain(
                 false
             }
         }
-        return same.singleOrNull()
     }
 
     private suspend fun decide(ctx: Ctx, strongs: List<Scored>, strategy: String): LookupResult {

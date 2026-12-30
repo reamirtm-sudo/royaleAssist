@@ -55,4 +55,4 @@ fun VerifyScreen(
     }
 }
 
-private val VerifyBackground = Color(0xFF0E1A2B)
+private val VerifyBackground = Color(0xFF0C0E11)

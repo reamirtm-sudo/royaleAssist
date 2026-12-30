@@ -147,7 +147,7 @@ fun SetupScreen(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(26.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF393467), Color(0xFF202A43), Color(0xFF151A2B))))
+                    .background(Brush.linearGradient(listOf(Color(0xFF173D2A), Color(0xFF17201D), Color(0xFF14171C))))
                     .border(1.dp, Royal.Gold.copy(alpha = 0.30f), RoundedCornerShape(26.dp))
                     .padding(20.dp),
             ) {
