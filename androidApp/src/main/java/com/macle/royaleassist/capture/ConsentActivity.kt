@@ -22,7 +22,7 @@ class ConsentActivity : Activity() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val intent = if (Build.VERSION.SDK_INT >= 34) {
             // Whole display only: a single-app capture would miss the game when another app is on top.
-            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            mpm.createScreenCaptureIntent()
         } else {
             mpm.createScreenCaptureIntent()
         }
