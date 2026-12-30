@@ -1,5 +1,8 @@
 package com.macle.royaleassist.overlay
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.macle.royaleassist.overlay.LocalGlass
+import android.view.animation.OvershootInterpolator
 import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
 import android.app.Notification
@@ -359,6 +362,8 @@ class OverlayService : Service() {
                 val isPinned by pinned.collectAsState()
                 val p by prefs.collectAsState()
                 val deckIndex by deckPager.index.collectAsState()
+                val glass = p.liquidGlass && p.deckOnly && Build.VERSION.SDK_INT >= 33 && capturer.isActive
+                CompositionLocalProvider(LocalGlass provides glass) {
                 Scaled(p.scale) {
                 Panel(
                     state = s,
@@ -380,6 +385,7 @@ class OverlayService : Service() {
                     onDeckStep = { delta -> stepDeck(delta) },
                 )
                 }
+                }
             }
             positionPanel(params)
             val root = SwipeFrame(this, { tuckedSide != 0 }, { isMiniDeck() }, ::dragPanel, ::releasePanel)
@@ -397,6 +403,7 @@ class OverlayService : Service() {
             positionPanel()
             if (wasTucked) slideTo(homeX)
         }
+        panelRoot?.let { updateGlass(it) } // the deck may have just appeared or gone
         if (!pin) scheduleHide()
     }
 
@@ -411,7 +418,7 @@ class OverlayService : Service() {
     }
 
     /** Finger lifted: leave it there, stash it if pushed past a side edge, or unstash it. */
-    private fun releasePanel(totalDx: Int, totalDy: Int) {
+    private fun releasePanel(totalDx: Int, totalDy: Int, vx: Float, vy: Float) {
         val p = panelParams ?: return
         val screen = resources.displayMetrics.widthPixels
         if (tuckedSide != 0) {
@@ -424,17 +431,18 @@ class OverlayService : Service() {
             }
             return
         }
-        homeY = p.y
+        val throwX = p.x + (vx * THROW_SECONDS).toInt()
+        homeY = (p.y + (vy * THROW_SECONDS).toInt()).coerceIn(0, maxPanelY())
         val past = p.width / 4
-        val side = if (p.x < -past) -1 else if (p.x + p.width > screen + past) 1 else 0
+        val side = if (throwX < -past) -1 else if (throwX + p.width > screen + past) 1 else 0
         if (side != 0) {
             tuckedSide = side
             homeX = if (side < 0) 0 else (screen - p.width).coerceAtLeast(0)
             pinPanel() // a stashed panel must not time out
             slideTo(tuckedX(side))
         } else {
-            homeX = p.x.coerceIn(0, (screen - p.width).coerceAtLeast(0))
-            slideTo(homeX)
+            homeX = throwX.coerceIn(0, (screen - p.width).coerceAtLeast(0))
+            slideTo(homeX, homeY)
             scheduleHide()
         }
         if (totalDx != 0 || totalDy != 0) panelSpot.edit().putInt("x", homeX).putInt("y", homeY).apply()
@@ -447,15 +455,43 @@ class OverlayService : Service() {
         return if (side < 0) peek - (panelParams?.width ?: 0) else resources.displayMetrics.widthPixels - peek
     }
 
-    private fun slideTo(x: Int) {
+    private fun slideTo(x: Int, y: Int = homeY) {
         val p = panelParams ?: return
         slide?.cancel()
-        slide = ValueAnimator.ofInt(p.x, x).apply {
-            duration = 200
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { p.x = it.animatedValue as Int; updatePanelWindow() }
+        val fromX = p.x
+        val fromY = p.y
+        slide = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 340
+            interpolator = OvershootInterpolator(0.9f)
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                p.x = fromX + ((x - fromX) * t).toInt()
+                p.y = fromY + ((y - fromY) * t).toInt()
+                updatePanelWindow()
+            }
             start()
         }
+    }
+
+    /** Feeds the glass behind the deck card with the game pixels under it. */
+    private fun updateGlass(root: View) {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (!prefs.value.liquidGlass || !isMiniDeck() || !capturer.isActive) {
+            capturer.stopLive()
+            root.background = null
+            return
+        }
+        if (root.background is GlassDrawable) return
+        val glass = GlassDrawable(resources.displayMetrics.density)
+        root.background = glass
+        val at = IntArray(2)
+        capturer.startLive(
+            rect = {
+                root.getLocationOnScreen(at)
+                android.graphics.Rect(at[0], at[1], at[0] + root.width, at[1] + root.height)
+            },
+            onFrame = { frame -> root.post { glass.frame = frame } },
+        )
     }
 
     private fun updatePanelWindow() {
@@ -543,6 +579,7 @@ class OverlayService : Service() {
     private fun removePanel() {
         hideJob?.cancel()
         slide?.cancel()
+        capturer.stopLive()
         val closing = panelRoot
         panelRoot = null
         panelParams = null
@@ -981,6 +1018,8 @@ class OverlayService : Service() {
     }
 
     companion object {
+        /** How far a thrown card travels, in seconds of its release speed. */
+        private const val THROW_SECONDS = 0.14f
         const val ACTION_START = "com.macle.royaleassist.START"
         const val ACTION_STOP = "com.macle.royaleassist.STOP"
         const val ACTION_CAPTURE = "com.macle.royaleassist.CAPTURE"

@@ -270,6 +270,11 @@ fun SetupScreen(
                 body = "Keep the opponent's deck card compact, even when pinned. Tap ↻ on the card to scan again; × closes it.",
                 checked = prefs.deckOnly,
             ) { on -> setOverlay { it.copy(deckOnly = on) } }
+            SwitchRow(
+                title = "Liquid glass card (test)",
+                body = "Android 13+. When starting capture choose \"A single app\" and pick Clash Royale. Uses more battery.",
+                checked = prefs.liquidGlass,
+            ) { on -> setOverlay { it.copy(liquidGlass = on) } }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("Recent decks", style = MaterialTheme.typography.bodyMedium)

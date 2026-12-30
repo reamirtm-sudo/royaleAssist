@@ -38,6 +38,8 @@ data class OverlayPrefs(
     val deckOnly: Boolean = true,
     /** How many unique recent decks the deck view pages through (1..3). */
     val decksToShow: Int = 3,
+    /** Refracting glass card over a live capture of the game (Android 13+). */
+    val liquidGlass: Boolean = false,
 ) {
     fun normalized() = copy(
         bubbleAlpha = bubbleAlpha.coerceIn(MIN_ALPHA, 1f),
@@ -73,6 +75,7 @@ class Settings(
     private val alwaysPinKey = booleanPreferencesKey("always_pin")
     private val scaleKey = floatPreferencesKey("overlay_scale")
     private val deckOnlyKey = booleanPreferencesKey("deck_only")
+    private val liquidGlassKey = booleanPreferencesKey("liquid_glass")
     private val decksToShowKey = intPreferencesKey("decks_to_show")
 
     val overlayPrefs: Flow<OverlayPrefs> = store.data.map { p ->
@@ -84,6 +87,7 @@ class Settings(
             alwaysPin = p[alwaysPinKey] ?: d.alwaysPin,
             scale = p[scaleKey] ?: d.scale,
             deckOnly = p[deckOnlyKey] ?: d.deckOnly,
+            liquidGlass = p[liquidGlassKey] ?: d.liquidGlass,
             decksToShow = p[decksToShowKey] ?: d.decksToShow,
         ).normalized()
     }
@@ -95,6 +99,7 @@ class Settings(
                 p[bubbleAlphaKey] ?: d.bubbleAlpha, p[panelAlphaKey] ?: d.panelAlpha,
                 p[autoHideKey] ?: d.autoHideSeconds, p[alwaysPinKey] ?: d.alwaysPin,
                 p[scaleKey] ?: d.scale, p[deckOnlyKey] ?: d.deckOnly, p[decksToShowKey] ?: d.decksToShow,
+                p[liquidGlassKey] ?: d.liquidGlass,
             )
             val n = change(cur).normalized()
             p[bubbleAlphaKey] = n.bubbleAlpha
@@ -104,6 +109,7 @@ class Settings(
             p[scaleKey] = n.scale
             p[deckOnlyKey] = n.deckOnly
             p[decksToShowKey] = n.decksToShow
+            p[liquidGlassKey] = n.liquidGlass
         }
     }
 

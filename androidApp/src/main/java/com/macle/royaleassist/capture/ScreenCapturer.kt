@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -18,6 +19,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.macle.royaleassist.L
 import kotlinx.coroutines.delay
+import java.nio.ByteBuffer
 
 /**
  * Grabs single frames of the screen through MediaProjection.
@@ -41,6 +43,10 @@ class ScreenCapturer(private val context: Context) {
     private var dpi = 0
 
     var onStopped: (() -> Unit)? = null
+
+    private var liveReader: ImageReader? = null
+    private var liveImage: Image? = null
+    private var liveTick: Runnable? = null
 
     val isActive: Boolean get() = projection != null && display != null
 
@@ -133,8 +139,66 @@ class ScreenCapturer(private val context: Context) {
             L.w("capture: no frame within 1.5 s")
             return null
         } finally {
-            vd.surface = null
+            vd.surface = liveReader?.surface
         }
+    }
+
+    /**
+     * About 20 times a second, copies the part of the screen [rect] asks for and passes it to
+     * [onFrame] on the capture thread. Only that small area is copied.
+     */
+    fun startLive(rect: () -> Rect?, onFrame: (Bitmap) -> Unit) {
+        handler.post {
+            stopLiveNow()
+            val vd = display ?: return@post
+            val live = newReader()
+            liveReader = live
+            vd.surface = live.surface
+            liveTick = object : Runnable {
+                override fun run() {
+                    if (liveTick !== this) return
+                    try {
+                        live.acquireLatestImage()?.let { liveImage?.close(); liveImage = it }
+                        val img = liveImage
+                        val area = rect()
+                        if (img != null && area != null) crop(img, area)?.let(onFrame)
+                    } catch (e: Exception) {
+                        L.w("capture: live frame failed: ${e.message}")
+                    }
+                    handler.postDelayed(this, 50)
+                }
+            }.also { handler.post(it) }
+        }
+    }
+
+    fun stopLive() {
+        handler.post { stopLiveNow() }
+    }
+
+    private fun stopLiveNow() {
+        liveTick?.let { handler.removeCallbacks(it) }
+        liveTick = null
+        if (liveReader != null) display?.surface = null
+        liveImage?.close()
+        liveImage = null
+        liveReader?.close()
+        liveReader = null
+    }
+
+    private fun crop(img: Image, area: Rect): Bitmap? {
+        val r = Rect(area)
+        if (!r.intersect(0, 0, img.width, img.height) || r.width() < 8 || r.height() < 8) return null
+        val plane = img.planes[0]
+        val buffer = plane.buffer
+        val row = r.width() * plane.pixelStride
+        val bytes = ByteArray(row * r.height())
+        for (y in 0 until r.height()) {
+            buffer.position((r.top + y) * plane.rowStride + r.left * plane.pixelStride)
+            buffer.get(bytes, y * row, row)
+        }
+        buffer.rewind()
+        return Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
+            .apply { copyPixelsFromBuffer(ByteBuffer.wrap(bytes)) }
     }
 
     private fun drain(r: ImageReader) {
@@ -152,6 +216,7 @@ class ScreenCapturer(private val context: Context) {
     }
 
     fun release() {
+        stopLiveNow()
         display?.release(); display = null
         reader?.close(); reader = null
         projection?.let {

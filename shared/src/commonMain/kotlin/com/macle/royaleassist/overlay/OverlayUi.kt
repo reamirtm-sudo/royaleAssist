@@ -1,5 +1,6 @@
 package com.macle.royaleassist.overlay
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -243,6 +244,9 @@ fun WarningBadge(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifie
     }
 }
 
+/** True while the platform draws liquid glass behind the deck card. */
+val LocalGlass = staticCompositionLocalOf { false }
+
 /**
  * Transient result card. Unpinned it is compact and the service hides it after a few seconds;
  * tapping it pins it (timer cancelled) and reveals the OCR line list and actions.
@@ -278,7 +282,7 @@ fun Panel(
     if (deckOnly && state is PanelState.Result) {
         // Minimal transient deck card: the matched name, then one deck (newest first). With
         // several decks, arrows beside the grid step through them. Tap the card to pin it.
-        val mini = RoundedCornerShape(16.dp)
+        val mini = RoundedCornerShape(if (LocalGlass.current) 28.dp else 16.dp)
         val paged = decks.size > 1 && onDeckStep != null
         val counted = decks.size > 1 && (paged || deckCounter)
         val page = deckPageIndex(deckIndex, decks.size)
@@ -291,8 +295,8 @@ fun Panel(
                 .width(miniDeckWidthDp(iconDp, paged).dp)
                 .graphicsLayer { this.alpha = alpha }
                 .clip(mini)
-                .background(Color(0xE6101216))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), mini)
+                .background(if (LocalGlass.current) Color.Transparent else Color(0xE6101216))
+                .border(1.dp, Color.White.copy(alpha = if (LocalGlass.current) 0f else 0.14f), mini)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onPin)
                 .padding(MINI_DECK_GAP)
         ) {
