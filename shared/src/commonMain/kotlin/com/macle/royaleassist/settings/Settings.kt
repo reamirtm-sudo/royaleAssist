@@ -38,8 +38,6 @@ data class OverlayPrefs(
     val deckOnly: Boolean = true,
     /** How many unique recent decks the deck view pages through (1..3). */
     val decksToShow: Int = 3,
-    /** Watch for the Clash Royale VS screen and scan it once automatically. */
-    val autoDetectVs: Boolean = false,
 ) {
     fun normalized() = copy(
         bubbleAlpha = bubbleAlpha.coerceIn(MIN_ALPHA, 1f),
@@ -76,7 +74,6 @@ class Settings(
     private val scaleKey = floatPreferencesKey("overlay_scale")
     private val deckOnlyKey = booleanPreferencesKey("deck_only")
     private val decksToShowKey = intPreferencesKey("decks_to_show")
-    private val autoDetectVsKey = booleanPreferencesKey("auto_detect_vs")
 
     val overlayPrefs: Flow<OverlayPrefs> = store.data.map { p ->
         val d = OverlayPrefs()
@@ -88,7 +85,6 @@ class Settings(
             scale = p[scaleKey] ?: d.scale,
             deckOnly = p[deckOnlyKey] ?: d.deckOnly,
             decksToShow = p[decksToShowKey] ?: d.decksToShow,
-            autoDetectVs = p[autoDetectVsKey] ?: d.autoDetectVs,
         ).normalized()
     }
 
@@ -99,7 +95,6 @@ class Settings(
                 p[bubbleAlphaKey] ?: d.bubbleAlpha, p[panelAlphaKey] ?: d.panelAlpha,
                 p[autoHideKey] ?: d.autoHideSeconds, p[alwaysPinKey] ?: d.alwaysPin,
                 p[scaleKey] ?: d.scale, p[deckOnlyKey] ?: d.deckOnly, p[decksToShowKey] ?: d.decksToShow,
-                p[autoDetectVsKey] ?: d.autoDetectVs,
             )
             val n = change(cur).normalized()
             p[bubbleAlphaKey] = n.bubbleAlpha
@@ -109,7 +104,6 @@ class Settings(
             p[scaleKey] = n.scale
             p[deckOnlyKey] = n.deckOnly
             p[decksToShowKey] = n.decksToShow
-            p[autoDetectVsKey] = n.autoDetectVs
         }
     }
 

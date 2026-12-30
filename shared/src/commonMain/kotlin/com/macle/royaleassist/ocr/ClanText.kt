@@ -10,6 +10,8 @@ object ClanText {
         "Không có Hội", "لا عشيرة", "لا توجد قبيلة", "بدون قبیله",
         "Tidak ada Klan", "Tiada Klan", "ไม่มีแคลน",
         "클랜 없음", "無部落", "无部落", "クランなし",
+        // ML Kit's Latin model reading "Не в клане" / "Нет клана".
+        "He B KNaHe", "He B KAaHe", "HeT KnaHa",
     ).map { StringSim.compact(it) }.toSet()
 
     /** True for localized no-clan labels and close OCR readings of them. */

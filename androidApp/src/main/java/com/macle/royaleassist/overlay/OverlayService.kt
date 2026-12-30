@@ -42,7 +42,6 @@ import com.macle.royaleassist.ocr.NamePicker
 import com.macle.royaleassist.ocr.NamePick
 import com.macle.royaleassist.ocr.OcrLine
 import com.macle.royaleassist.ocr.ScanRegion
-import com.macle.royaleassist.ocr.VsScreenDetector
 import com.macle.royaleassist.image.toArgbImage
 import com.macle.royaleassist.settings.OverlayPrefs
 import com.macle.royaleassist.ui.OverlayStatus
@@ -111,7 +110,6 @@ class OverlayService : Service() {
     private var job: Job? = null
     private var hideJob: Job? = null
     private var previewJob: Job? = null
-    private var vsMonitorJob: Job? = null
     private var pendingCapture = false
     /** Fingerprints of the last scanned screen, so a manual correction can update its cache entry. */
     private var lastScreenKeys: com.macle.royaleassist.cache.ScreenCache.Keys? = null
@@ -127,8 +125,6 @@ class OverlayService : Service() {
         capturer.onStopped = {
             scope.launch {
                 _status.update { it.copy(capturing = false) }
-                vsMonitorJob?.cancel()
-                vsMonitorJob = null
                 goForeground(withProjection = false)
             }
         }
@@ -140,7 +136,6 @@ class OverlayService : Service() {
                 prefs.value = p
                 if (old.scale != p.scale) { clampBubble(); positionPanel() }
                 if (p.alwaysPin && panelRoot != null) pinPanel()
-                syncVsMonitor()
             }
         }
         addBubble()
@@ -203,9 +198,7 @@ class OverlayService : Service() {
         if (pendingCapture) {
             pendingCapture = false
             // Let the consent dialog disappear before grabbing the screen.
-            scope.launch { delay(600); onBubbleTap(forceScan = true); syncVsMonitor() }
-        } else {
-            syncVsMonitor()
+            scope.launch { delay(600); onBubbleTap(forceScan = true) }
         }
     }
 
@@ -227,7 +220,6 @@ class OverlayService : Service() {
             .setContentText(
                 when {
                     RoyaleApiHealth.shared.state.value.needsVerification -> "RoyaleAPI needs verification. Open royaleAssist."
-                    prefs.value.autoDetectVs -> "Watching for the Clash Royale VS screen. Tap the bubble to scan manually."
                     else -> "Tap the crown bubble in a battle. Long-press it to set the scan region."
                 },
             )
@@ -561,76 +553,7 @@ class OverlayService : Service() {
         startActivity(VerifyActivity.intent(this, q))
     }
 
-    /** Starts a low-frequency, opt-in VS watcher after Android screen-capture consent. */
-    private fun syncVsMonitor() {
-        if (!prefs.value.autoDetectVs || !capturer.isActive) {
-            vsMonitorJob?.cancel()
-            vsMonitorJob = null
-            return
-        }
-        if (vsMonitorJob?.isActive == true) return
-        vsMonitorJob = scope.launch {
-            var wasVsScreen = false
-            var consecutiveNonVsSamples = 0
-            while (capturer.isActive && prefs.value.autoDetectVs) {
-                // Do not inspect royaleAssist screens, scan regions being edited, or compete with
-                // a full lookup already in progress.
-                if (app.ownScreensResumed == 0 && !busy.value && job?.isActive != true && regionRoot == null) {
-                    val frame = try {
-                        capturer.capture {
-                            setOverlaysVisible(false)
-                            awaitFrame(); awaitFrame()
-                            delay(40)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        L.w("auto-vs: screen sample failed: ${e.message}")
-                        null
-                    } finally {
-                        setOverlaysVisible(true)
-                    }
-                    if (frame != null) {
-                        var transferredToScan = false
-                        try {
-                            // Latin-only OCR is the cheap probe. Full multilingual OCR and the
-                            // RoyaleAPI lookup run only after the central VS marker is detected.
-                            val lines = withContext(Dispatchers.Default) {
-                                app.ocr.recognizeRaw(frame, 1f, setOf("latin"))["latin"].orEmpty()
-                            }
-                            val isVsScreen = VsScreenDetector.isVsScreen(lines, frame.width, frame.height)
-                            if (isVsScreen) {
-                                consecutiveNonVsSamples = 0
-                                if (!wasVsScreen) {
-                                    wasVsScreen = true
-                                    L.i("auto-vs: VS intro detected; scanning the same captured frame")
-                                    transferredToScan = onBubbleTap(autoVs = true, capturedFrame = frame)
-                                }
-                            } else {
-                                // A single missed OCR frame must not re-arm the same intro.
-                                consecutiveNonVsSamples++
-                                if (consecutiveNonVsSamples >= 2) wasVsScreen = false
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            L.w("auto-vs: OCR probe failed: ${e.message}")
-                        } finally {
-                            if (!transferredToScan) frame.recycle()
-                        }
-                    }
-                }
-                delay(AUTO_VS_POLL_MS)
-            }
-        }
-        L.i("auto-vs: watcher started")
-    }
-
-    private fun onBubbleTap(
-        autoVs: Boolean = false,
-        capturedFrame: Bitmap? = null,
-        forceScan: Boolean = false,
-    ): Boolean {
+    private fun onBubbleTap(forceScan: Boolean = false): Boolean {
         if (job?.isActive == true) return false
         if (app.ownScreensResumed > 0) {
             // Our own setup/history screen is in front: reading it would "find" players named
@@ -641,7 +564,7 @@ class OverlayService : Service() {
         }
         // A confirmed deck is already in memory. A normal bubble tap simply keeps/reopens it;
         // the compact card's refresh control is the explicit request for a new screen scan.
-        if (!forceScan && !autoVs && capturedFrame == null) {
+        if (!forceScan) {
             val current = panel.value as? PanelState.Result
             val currentResult = current?.result
             val hasCurrentDeck = currentResult?.stats != null && currentResult.strongMatch &&
@@ -666,22 +589,20 @@ class OverlayService : Service() {
             return false
         }
         lastSuccessfulPanel = null
-        job = scope.launch { runScan(autoVs, capturedFrame) }
+        job = scope.launch { runScan() }
         return true
     }
 
-    private suspend fun runScan(autoVs: Boolean = false, capturedFrame: Bitmap? = null) {
+    private suspend fun runScan() {
         busy.value = true
         val keepPinned = pinned.value
         // Every ImageReader frame is a full-resolution bitmap. Keep one clear owner and recycle it
         // after OCR and any optional debug export have finished.
-        var capturedBitmap: Bitmap? = capturedFrame
+        var capturedBitmap: Bitmap? = null
         try {
             val exclude = bubbleBox()
             val t0 = System.currentTimeMillis()
-            // The watcher already captured the VS intro. Reusing that exact frame avoids
-            // losing the opponent banner during the transition animation before a second capture.
-            val bmp = capturedFrame ?: capturer.capture {
+            val bmp = capturer.capture {
                 setOverlaysVisible(false)
                 awaitFrame(); awaitFrame()
                 delay(40)
@@ -692,15 +613,15 @@ class OverlayService : Service() {
                 showPanel(PanelState.NotFound("Could not grab the screen. Tap the bubble to try again."))
                 return
             }
-            val tCapture = if (capturedFrame != null) 0L else System.currentTimeMillis() - t0
-            val region = if (autoVs) ScanRegion(0f, 0f, 1f, 1f) else app.settings.currentScanRegion()
+            val tCapture = System.currentTimeMillis() - t0
+            val region = app.settings.currentScanRegion()
             val save = app.settings.saveScans.first()
             lastScreenKeys = null
             // Same screen as an earlier tap (same name/clan pixels)? Show that result at once.
             val tHash0 = System.currentTimeMillis()
             // The shared code works on plain ARGB pixels; one copy of the frame serves the hash, OCR and keys.
             val frame = withContext(Dispatchers.Default) { bmp.toArgbImage() }
-            val hit = if (autoVs) null else try {
+            val hit = try {
                 withContext(Dispatchers.Default) { app.screenCache.find(frame) }
             } catch (e: CancellationException) {
                 throw e
@@ -715,30 +636,20 @@ class OverlayService : Service() {
             } else if (hit != null) {
                 L.w("service: ignored unverified screenshot-cache entry for #${hit.entity.tag}; running OCR again")
             }
-            val fallback = autoVs || app.settings.fullScreenFallback.first()
-            val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback, vsScreen = autoVs) }
+            val fallback = app.settings.fullScreenFallback.first()
+            val ocr = withContext(Dispatchers.Default) { app.analyzer.scan(frame, region, exclude, fallback) }
             val name = ocr.pick.name
             if (name == null) {
-                val diagnosticNote = if (autoVs) {
-                    "automatic VS scan: opponent name not detected; OCR lines=${ocr.lines.size}; frame=${bmp.width}x${bmp.height}"
-                } else {
-                    "manual scan: no name found"
-                }
+                val diagnosticNote = "manual scan: no name found"
                 L.w("service: $diagnosticNote; picker=${ocr.pick.reason}")
                 if (save) app.recorder.record(
                     bmp, region, ocr, null,
                     mapOf("capture" to tCapture, "ocr" to ocr.millis),
                     diagnosticNote,
                 )
-                val message = if (autoVs) "Opponent name was not detected on the VS screen. Try a manual scan after the battle starts." else "No name in the scan region. Long-press the bubble to adjust it."
+                val message = "No name in the scan region. Long-press the bubble to adjust it."
                 showPanel(PanelState.NotFound(message, ocr.lines, ocr.pick), pinRequested = keepPinned)
                 return
-            }
-            if (autoVs) {
-                L.i(
-                    "auto-vs: opponent candidate='${name.text}' clan='${ocr.pick.clan?.text}' " +
-                        "confidence=${name.confidence} warmth=${name.warmth} box=${name.box}"
-                )
             }
             val tLookup0 = System.currentTimeMillis()
             val result = app.analyzer.lookupPick(ocr.pick)
@@ -768,7 +679,6 @@ class OverlayService : Service() {
                 )
                 app.recorder.record(
                     bmp, region, ocr, result, timings,
-                    note = if (autoVs) "automatic VS opponent scan" else null,
                     screenCache = screen,
                 )
             }
@@ -983,7 +893,6 @@ class OverlayService : Service() {
         const val EXTRA_RESULT_DATA = "resultData"
         const val AUTO_HIDE_MS = 10_000L
         const val REGION_FLASH_MS = 2_500L
-        private const val AUTO_VS_POLL_MS = 900L
         private const val CHANNEL = "overlay"
         private const val NOTIF_ID = 7
 

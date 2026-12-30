@@ -107,6 +107,57 @@ class LookupChain(
                 out.distinctBy { it.tag }
             }
         },
+        Strategy("L2c RoyaleAPI clan members", web = true) { ctx ->
+            val clan = ctx.clan
+            if (clan == null || StringSim.normalize(clan).length < 2) {
+                emptyList()
+            } else {
+                // Clans already seen on earlier search hits come first (they carry the exact clan tag),
+                // then the clan search results.
+                val fromHits = ctx.candidates.values
+                    .filter { it.hit.clanTag != null && it.clanSim >= 0.8 }
+                    .sortedByDescending { it.clanSim }
+                    .map { it.hit.clanTag!! to (it.hit.clanName ?: clan) }
+                // The clan slot sometimes shows a tag ("Klan: #GORGQPCJ"): use it directly.
+                val tagged = CLAN_TAG_RE.find(clan)?.groupValues?.get(1)?.uppercase()?.let { listOf(it to clan) }.orEmpty()
+                val cards = if (tagged.isNotEmpty()) emptyList() else RoyaleApiWeb.parseClanCards(http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
+                // Short or emoji-decorated names ("⚽JP⚽" read as "JP") cannot be found by name: check
+                // many more clans, exact clan-name matches first, then the biggest.
+                val wide = StringSim.compact(ctx.name).length <= 4 || ctx.hint.decorated
+                val limit = if (wide) MAX_CLAN_PAGES_WIDE else MAX_CLAN_PAGES
+                var found = rankClanCards(cards, clan)
+                val word = clan.split(' ').maxBy { it.length }
+                if (tagged.isEmpty() && found.isEmpty() && word != clan && word.length >= 4) {
+                    // A star or emoji between words is lost by OCR: search one word, compare the full name.
+                    found = rankClanCards(RoyaleApiWeb.parseClanCards(http.getHtml(RoyaleApiWeb.clanSearchUrl(word))), clan)
+                }
+                val ranked = (tagged + fromHits + found).distinctBy { it.first }.take(limit)
+                ctx.log("  ${cards.size} clans found by name, ${fromHits.map { it.first }.distinct().size} from search hits, checking ${ranked.size}${if (wide) " (short/decorated name)" else ""}")
+                val out = mutableListOf<PlayerHit>()
+                // Even ordinary clan lookups use two requests per batch; wide searches keep four.
+                for (batch in ranked.chunked(if (wide) CLAN_PAGE_CONCURRENCY else DEFAULT_CLAN_PAGE_CONCURRENCY)) {
+                    val pages = coroutineScope {
+                        batch.map { (tag, cName) ->
+                            async {
+                                try {
+                                    RoyaleApiWeb.parseClanMembers(http.getHtml(RoyaleApiWeb.clanUrl(tag)), tag, cName)
+                                } catch (e: CloudflareBlockedException) {
+                                    throw e
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    ctx.log("  clan #$tag failed: ${e.message}")
+                                    emptyList()
+                                }
+                            }
+                        }.map { it.await() }
+                    }
+                    pages.forEach { out += it }
+                    if (pages.flatten().any { ctx.strong(ctx.sc(it)) && it.clanName != null && StringSim.clanSimilarity(it.clanName, clan) >= 1.0 }) break
+                }
+                out
+            }
+        },
         Strategy("L2s RoyaleAPI search without symbols", web = true) { ctx ->
             // Search independent OCR-cleaned variants together instead of waiting for each response.
             // Keep result order deterministic when candidates are scored by the outer chain.
@@ -179,51 +230,6 @@ class LookupChain(
                 if (ctx.cloudflareBlocked || strongInBatch) break
             }
             out
-        },
-        Strategy("L2c RoyaleAPI clan members", web = true) { ctx ->
-            val clan = ctx.clan
-            if (clan == null || StringSim.normalize(clan).length < 2) {
-                emptyList()
-            } else {
-                // Clans already seen on earlier search hits come first (they carry the exact clan tag),
-                // then the clan search results.
-                val fromHits = ctx.candidates.values
-                    .filter { it.hit.clanTag != null && it.clanSim >= 0.8 }
-                    .sortedByDescending { it.clanSim }
-                    .map { it.hit.clanTag!! to (it.hit.clanName ?: clan) }
-                // The clan slot sometimes shows a tag ("Klan: #GORGQPCJ"): use it directly.
-                val tagged = CLAN_TAG_RE.find(clan)?.groupValues?.get(1)?.uppercase()?.let { listOf(it to clan) }.orEmpty()
-                val cards = if (tagged.isNotEmpty()) emptyList() else RoyaleApiWeb.parseClanCards(http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
-                // Short or emoji-decorated names ("⚽JP⚽" read as "JP") cannot be found by name: check
-                // many more clans, exact clan-name matches first, then the biggest.
-                val wide = StringSim.compact(ctx.name).length <= 4 || ctx.hint.decorated
-                val limit = if (wide) MAX_CLAN_PAGES_WIDE else MAX_CLAN_PAGES
-                val ranked = (tagged + fromHits + rankClanCards(cards, clan)).distinctBy { it.first }.take(limit)
-                ctx.log("  ${cards.size} clans found by name, ${fromHits.map { it.first }.distinct().size} from search hits, checking ${ranked.size}${if (wide) " (short/decorated name)" else ""}")
-                val out = mutableListOf<PlayerHit>()
-                // Even ordinary clan lookups use two requests per batch; wide searches keep four.
-                for (batch in ranked.chunked(if (wide) CLAN_PAGE_CONCURRENCY else DEFAULT_CLAN_PAGE_CONCURRENCY)) {
-                    val pages = coroutineScope {
-                        batch.map { (tag, cName) ->
-                            async {
-                                try {
-                                    RoyaleApiWeb.parseClanMembers(http.getHtml(RoyaleApiWeb.clanUrl(tag)), tag, cName)
-                                } catch (e: CloudflareBlockedException) {
-                                    throw e
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    ctx.log("  clan #$tag failed: ${e.message}")
-                                    emptyList()
-                                }
-                            }
-                        }.map { it.await() }
-                    }
-                    pages.forEach { out += it }
-                    if (pages.flatten().any { ctx.strong(ctx.sc(it)) && it.clanName != null && StringSim.clanSimilarity(it.clanName, clan) >= 1.0 }) break
-                }
-                out
-            }
         },
         Strategy("L3 official API clan members", web = false) { ctx ->
             val token = ctx.token
@@ -1098,7 +1104,8 @@ class LookupChain(
                 clan == null -> s.nameSim >= STRONG_NAME_ONLY_SIM
                 // A known clan must match exactly unless no other candidate has this name.
                 else -> s.nameSim >= STRONG_NAME_SIM &&
-                    (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM)
+                    (s.clanSim >= STRONG_EXACT_CLAN || nameUnique && s.clanSim >= STRONG_CLAN_SIM) ||
+                    nameUnique && s.clanSim >= 1.0 && s.nameSim >= 0.8
             }
             // Weak OCR must not silently turn a plausible spelling into a confirmed identity.
             // A user-selected text line and typed lookups have null confidence and keep the normal path.

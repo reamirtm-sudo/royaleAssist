@@ -44,9 +44,9 @@ class AndroidHttpPlatform(private val context: Context) : HttpPlatform {
     private val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(webViewCookieJar)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
             // Ktor adds an Accept-Charset header the plain OkHttp client never sent; keep the
             // requests exactly as Cloudflare has seen them so far.
             .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().removeHeader("Accept-Charset").build()) }

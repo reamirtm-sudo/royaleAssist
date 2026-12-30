@@ -382,6 +382,7 @@ class Analyzer(
                 name.confidence >= 0.4f
             ) return false
             val letters = Scripts.letterCount(name.text)
+            if (letters >= 2 && name.confidence >= 0.45f && name.text.all { it in 'a'..'z' || it in 'A'..'Z' }) return false
             val fit = Scripts.fitFraction(name.text, name.source)
             return name.confidence < 0.5f || letters < 2 || fit < 0.5
         }

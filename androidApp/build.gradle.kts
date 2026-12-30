@@ -19,8 +19,8 @@ android {
         applicationId = "com.macle.royaleassist"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.2"
+        versionCode = 4
+        versionName = "2.3"
 
         ndk {
             // Tesseract ships native libs; phones are arm64, the emulator is x86_64.
@@ -48,8 +48,10 @@ android {
     }
 
     sourceSets {
-        // The sample crops are bundled into debug builds only, for the DebugActivity harness.
-        getByName("debug").assets.directories.add("../samples")
+        // Sample crops for the DebugActivity harness: bundle only with -PwithSamples.
+        if (providers.gradleProperty("withSamples").isPresent) {
+            getByName("debug").assets.directories.add("../samples")
+        }
     }
 
     compileOptions {
