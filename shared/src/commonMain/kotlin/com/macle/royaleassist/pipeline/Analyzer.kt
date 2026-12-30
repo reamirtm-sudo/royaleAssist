@@ -104,7 +104,7 @@ class Analyzer(
                 if (better) o = o2.copy(expanded = true, firstScanned = box, millis = o.millis + o2.millis)
             }
         }
-        o = refine(src, o)
+        o = readTrophies(src, refine(src, o))
         o = withTesseract(src, o)
         o = tidy(o)
         L.i("analyze: final name='${o.pick.name?.text}' clan='${o.pick.clan?.text}' in ${nowMillis() - t0} ms")
@@ -180,6 +180,7 @@ class Analyzer(
         } else if (secondPass) {
             L.i("analyze: second OCR pass skipped for a high-confidence Latin name/clan")
         }
+        o = readTrophies(src, o) // the common clean-Latin path needs the trophies too
         if (useTesseract) o = withTesseract(src, o)
         val ms = nowMillis() - t0
         L.i("analyze: name='${o.pick.name?.text}' (${o.pick.name?.source}) clan='${o.pick.clan?.text}' lines=${o.lines.size} in $ms ms: ${o.pick.reason}")
@@ -191,6 +192,26 @@ class Analyzer(
      * (game text is small; a 29 px line was misread). A re-read replaces the first reading when it
      * is more confident; next to a Hangul name the Korean model's reading of the clan is preferred.
      */
+    /** The small trophy number is often missed on the whole crop: read its area enlarged. */
+    private suspend fun readTrophies(src: ArgbImage, o: OcrOutcome): OcrOutcome {
+        val name = o.pick.name ?: return o
+        if (o.pick.trophies != null) return o
+        val b = name.box
+        val h = b.height
+        val left = (b.left - h / 4).coerceAtLeast(0)
+        val top = (b.bottom + h * 0.55).toInt()
+        val right = (b.left + h * 4).coerceAtMost(src.width)
+        val bottom = (b.bottom + h * 1.8).toInt().coerceAtMost(src.height)
+        if (right - left < 8 || bottom - top < 8) return o
+        val crop = src.crop(left, top, right - left, bottom - top)
+        val (img, s) = Preprocess.apply(crop, Prep.UPSCALE, forcedScale = 3f)
+        val number = ocr.recognizeRaw(img, s, setOf("latin")).values.flatten()
+            .mapNotNull { line -> line.text.filter { it.isDigit() }.takeIf { it.length in 4..5 }?.toIntOrNull() }
+            .distinct()
+            .singleOrNull() ?: return o
+        return o.copy(pick = o.pick.copy(trophies = number))
+    }
+
     private suspend fun refine(src: ArgbImage, o: OcrOutcome): OcrOutcome {
         val name = o.pick.name ?: return o
         val notes = mutableListOf<String>()

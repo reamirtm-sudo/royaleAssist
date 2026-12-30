@@ -10,8 +10,6 @@ import com.macle.royaleassist.text.UScript
 import com.macle.royaleassist.text.fmt2
 import com.macle.royaleassist.util.ConcurrentMap
 import com.macle.royaleassist.util.nowMillis
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -73,8 +71,7 @@ class LookupChain(
         val noClan get() = hint.noClan && clan == null
         val log = mutableListOf<String>()
         var cloudflareBlocked = false
-        /** Clan search page fetched alongside the name searches. */
-        var clanPage: String? = null
+        var officialClanDone = false
         val candidates = LinkedHashMap<String, Scored>()
         /** Profiles fetched for the tie-break, reused for the final stats. */
         val profiles = HashMap<String, PlayerStats>()
@@ -124,7 +121,7 @@ class LookupChain(
                     .map { it.hit.clanTag!! to (it.hit.clanName ?: clan) }
                 // The clan slot sometimes shows a tag ("Klan: #GORGQPCJ"): use it directly.
                 val tagged = CLAN_TAG_RE.find(clan)?.groupValues?.get(1)?.uppercase()?.let { listOf(it to clan) }.orEmpty()
-                val cards = RoyaleApiWeb.parseClanCards(ctx.clanPage ?: http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
+                val cards = if (tagged.isNotEmpty()) emptyList() else RoyaleApiWeb.parseClanCards(http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
                 // Short or emoji-decorated names ("⚽JP⚽" read as "JP") cannot be found by name: check
                 // many more clans, exact clan-name matches first, then the biggest.
                 val wide = StringSim.compact(ctx.name).length <= 4 || ctx.hint.decorated
@@ -239,6 +236,7 @@ class LookupChain(
             val token = ctx.token
             val clan = ctx.clan
             when {
+                ctx.officialClanDone -> { ctx.log("  already checked"); emptyList() }
                 token == null -> { ctx.log("  skipped (no API token)"); emptyList() }
                 clan == null || clan.trim().length < 3 -> { ctx.log("  skipped (no usable clan name)"); emptyList() }
                 else -> {
@@ -269,6 +267,36 @@ class LookupChain(
             }
         },
     )
+
+    /**
+     * With a token and a clan the official API alone usually answers, without touching the website
+     * (which rate-limits and asks for verification). Null: carry on with the website search.
+     */
+    private suspend fun officialClanRoute(ctx: Ctx): LookupResult? {
+        val clan = ctx.clan ?: return null
+        if (ctx.token == null || clan.trim().length < 3 || CLAN_TAG_RE.find(clan) != null) return null
+        val strategy = strategies.first { it.id.startsWith("L3") }
+        val started = clock()
+        val hits = try {
+            strategy.run(ctx)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ctx.log("${strategy.id}: failed: ${e.message}")
+            return null // the chain tries it again at its usual place
+        }
+        ctx.officialClanDone = true
+        ctx.log("${strategy.id}: ${hits.size} candidates first, in ${clock() - started} ms")
+        for (candidate in hits.map { ctx.sc(it) }) {
+            val old = ctx.candidates[candidate.hit.tag]
+            if (old == null || candidate.score > old.score) ctx.candidates[candidate.hit.tag] = candidate
+        }
+        val strongs = ctx.candidates.values.filter { ctx.strong(it) }
+        if (strongs.isNotEmpty()) return decide(ctx, strongs, strategy.id)
+        return confirmByTrophies(ctx)?.let {
+            finish(ctx, it, "clan + trophies", alternatives(ctx, it), strong = true)
+        }
+    }
 
     /** Search page rows, from the cache when fresh. */
     private suspend fun searchRows(ctx: Ctx, url: String, logCacheHit: Boolean = true): List<PlayerHit> {
@@ -337,22 +365,12 @@ class LookupChain(
             return finish(ctx, Scored(PlayerHit(cleanName, tagNoHash(cleanName)), 1.0, 0.0, 1.0), "direct tag", emptyList(), strong = true)
         }
 
+        officialClanRoute(ctx)?.let { return it }
+
         // The exact and fuzzy searches are independent network requests. Run them together,
         // then process their results in the original order so candidate ranking stays deterministic.
         val initialStarted = clock()
         val initialAttempts = coroutineScope {
-            val clanName = ctx.clan
-            if (clanName != null && StringSim.normalize(clanName).length >= 2 && CLAN_TAG_RE.find(clanName) == null) {
-                launch {
-                    ctx.clanPage = try {
-                        withTimeoutOrNull(2500) { http.getHtml(RoyaleApiWeb.clanSearchUrl(clanName)) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        null // the clan step fetches it again and reports the error
-                    }
-                }
-            }
             // Exact + fuzzy are enough for the common path. Defer symbol-normalized searches until
             // these fail to produce a strong match, rather than waiting for a third request every time.
             strategies.take(2).map { strategy ->
@@ -482,13 +500,13 @@ class LookupChain(
         val shown = ctx.hint.trophies ?: return null
         val pool = ctx.candidates.values
             .filter {
-                if (ctx.clan != null) it.clanSim >= 1.0 && it.nameSim >= 0.6
+                if (ctx.clan != null) it.clanSim >= 1.0
                 else ctx.hint.noClan && it.nameSim >= 0.9
             }
             .sortedByDescending { it.nameSim }
         // Member lists that carry trophies need no extra request.
         pool.filter { it.hit.trophies == shown }.singleOrNull()?.let { return it }
-        pool.filter { it.hit.trophies == null }.take(3).firstOrNull { hasTrophies(ctx, it.hit, shown) }?.let { return it }
+        pool.filter { it.hit.trophies == null && it.nameSim >= 0.6 }.take(3).firstOrNull { hasTrophies(ctx, it.hit, shown) }?.let { return it }
         return byTagInClanName(ctx, shown)
     }
 
