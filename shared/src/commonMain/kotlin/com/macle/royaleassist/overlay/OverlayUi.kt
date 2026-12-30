@@ -305,7 +305,7 @@ fun Panel(
                 Box(Modifier.weight(1f)) {
                     nameLine?.let { (name, clan) -> MiniNameLine(name, clan, guess = r?.strongMatch == false) }
                 }
-                val costs = decks.getOrNull(page)?.cards?.mapNotNull { it.elixir }.orEmpty()
+                val costs = decks.getOrNull(page)?.mapNotNull { it.elixir }.orEmpty()
                 if (costs.size == 8) {
                     val tenths = (costs.sum() * 10 + 4) / 8
                     Text(
