@@ -14,7 +14,7 @@ on:
       - fix/cloudflare-clearance-verification
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-debug-apk-${{ github.event.pull_request.number || github.ref }}
@@ -47,6 +47,14 @@ jobs:
           test -d "${ANDROID_HOME}/platforms/android-37"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+      - name: Restore the permanent signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signing.keystore"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/signing.keystore" >> "$GITHUB_ENV"
+          fi
       - name: Run shared tests and build debug APK
         run: ./gradlew --no-daemon :shared:testAndroidHostTest :androidApp:assembleDebug
       - name: Name APK for this version
@@ -60,3 +68,12 @@ jobs:
           name: RoyaleAssist-v2.3
           path: androidApp/build/outputs/apk/debug/RoyaleAssist-v2.3.apk
           if-no-files-found: error
+      - name: Publish the APK at a permanent link
+        if: github.ref == 'refs/heads/rebuild/next-generation' && env.SIGNING_KEYSTORE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk RoyaleAssist.apk
+          gh release view app >/dev/null 2>&1 || gh release create app --title "RoyaleAssist" --notes "Latest build" --target "$GITHUB_SHA"
+          gh release upload app RoyaleAssist.apk --clobber
+          gh release edit app --latest

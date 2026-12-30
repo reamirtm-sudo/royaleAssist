@@ -19,7 +19,7 @@ android {
         applicationId = "com.macle.royaleassist"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 4
         versionName = "2.3"
 
         ndk {
@@ -29,6 +29,15 @@ android {
     }
 
     signingConfigs {
+        // CI provides one permanent key, so a new APK installs over the old one.
+        System.getenv("SIGNING_KEYSTORE")?.let { path ->
+            getByName("debug") {
+                storeFile = file(path)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (keystoreProperties != null) {
             create("release") {
                 storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))

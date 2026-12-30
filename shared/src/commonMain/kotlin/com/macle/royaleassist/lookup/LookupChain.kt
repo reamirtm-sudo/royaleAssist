@@ -124,7 +124,7 @@ class LookupChain(
                     .map { it.hit.clanTag!! to (it.hit.clanName ?: clan) }
                 // The clan slot sometimes shows a tag ("Klan: #GORGQPCJ"): use it directly.
                 val tagged = CLAN_TAG_RE.find(clan)?.groupValues?.get(1)?.uppercase()?.let { listOf(it to clan) }.orEmpty()
-                val cards = if (tagged.isNotEmpty()) emptyList() else RoyaleApiWeb.parseClanCards(ctx.clanPage ?: http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
+                val cards = RoyaleApiWeb.parseClanCards(ctx.clanPage ?: http.getHtml(RoyaleApiWeb.clanSearchUrl(clan)))
                 // Short or emoji-decorated names ("⚽JP⚽" read as "JP") cannot be found by name: check
                 // many more clans, exact clan-name matches first, then the biggest.
                 val wide = StringSim.compact(ctx.name).length <= 4 || ctx.hint.decorated
@@ -242,12 +242,27 @@ class LookupChain(
                 token == null -> { ctx.log("  skipped (no API token)"); emptyList() }
                 clan == null || clan.trim().length < 3 -> { ctx.log("  skipped (no usable clan name)"); emptyList() }
                 else -> {
-                    val clans = rankClans(api.searchClans(clan.trim(), token).map { it.tag to it.name }, clan).take(MAX_CLAN_PAGES)
+                    val clans = rankClans(api.searchClans(clan.trim(), token).map { it.tag to it.name }, clan).take(MAX_CLAN_PAGES_WIDE)
                     val out = mutableListOf<PlayerHit>()
-                    for ((tag, cName) in clans) {
-                        val members = api.clanMembers(tag, token).map { PlayerHit(it.name, tagNoHash(it.tag), cName, tagNoHash(tag)) }
+                    for (batch in clans.chunked(5)) {
+                        val members = coroutineScope {
+                            batch.map { (tag, cName) ->
+                                async {
+                                    try {
+                                        api.clanMembers(tag, token).map {
+                                            PlayerHit(it.name, tagNoHash(it.tag), cName, tagNoHash(tag), it.trophies)
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        ctx.log("  clan #${tagNoHash(tag)} failed: ${e.message}")
+                                        emptyList()
+                                    }
+                                }
+                            }.map { it.await() }
+                        }.flatten()
                         out += members
-                        if (members.any { ctx.strong(ctx.sc(it)) }) break
+                        if (members.any { ctx.strong(ctx.sc(it)) || it.trophies == ctx.hint.trophies && ctx.sc(it).nameSim >= 0.6 }) break
                     }
                     out
                 }
@@ -459,24 +474,57 @@ class LookupChain(
      * 3. Otherwise the most recently active player is a best guess (never cached as the answer for
      *    this reading) with the others listed.
      */
-    /** A misread name: same clan and exactly the trophies on screen identify the player. */
+    /**
+     * A misread or ambiguous name: exactly the trophies on screen identify the player, together with
+     * the clan, or with a matching name when the player has no clan.
+     */
     private suspend fun confirmByTrophies(ctx: Ctx): Scored? {
         val shown = ctx.hint.trophies ?: return null
-        if (ctx.clan == null) return null
-        val near = ctx.candidates.values
-            .filter { it.clanSim >= 1.0 && it.nameSim >= 0.7 }
+        val pool = ctx.candidates.values
+            .filter {
+                if (ctx.clan != null) it.clanSim >= 1.0 && it.nameSim >= 0.6
+                else ctx.hint.noClan && it.nameSim >= 0.9
+            }
             .sortedByDescending { it.nameSim }
-            .take(3)
-        return near.firstOrNull {
-            try {
-                fetchStats(ctx, it.hit).trophies == shown
+        // Member lists that carry trophies need no extra request.
+        pool.filter { it.hit.trophies == shown }.singleOrNull()?.let { return it }
+        pool.filter { it.hit.trophies == null }.take(3).firstOrNull { hasTrophies(ctx, it.hit, shown) }?.let { return it }
+        return byTagInClanName(ctx, shown)
+    }
+
+    private suspend fun hasTrophies(ctx: Ctx, hit: PlayerHit, shown: Int): Boolean = try {
+        fetchStats(ctx, hit).trophies == shown
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ctx.log("  trophy check #${hit.tag} failed: ${e.message}")
+        false
+    }
+
+    /**
+     * The clan name may contain a tag. It is only a hint (anyone can name a clan so), therefore a
+     * member counts only when both the trophies and, roughly, the name match.
+     */
+    private suspend fun byTagInClanName(ctx: Ctx, shown: Int): Scored? {
+        val token = ctx.token ?: return null
+        val read = ctx.clan?.let { CLAN_TAG_RE.find(it) }?.groupValues?.get(1)?.uppercase() ?: return null
+        // Tags never contain the letter O: the OCR misread a Q or a zero.
+        for (tag in listOf(read.replace('O', 'Q'), read.replace('O', '0')).distinct()) {
+            val members = try {
+                api.clanMembers(tag, token)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ctx.log("  trophy check #${it.hit.tag} failed: ${e.message}")
-                false
+                ctx.log("  clan tag #$tag failed: ${e.message}")
+                continue
             }
+            val match = members
+                .map { ctx.sc(PlayerHit(it.name, tagNoHash(it.tag), ctx.clan, tag, it.trophies)) }
+                .filter { it.hit.trophies == shown && it.nameSim >= 0.6 }
+                .singleOrNull()
+            if (match != null) return match
         }
+        return null
     }
 
     private suspend fun decide(ctx: Ctx, strongs: List<Scored>, strategy: String): LookupResult {

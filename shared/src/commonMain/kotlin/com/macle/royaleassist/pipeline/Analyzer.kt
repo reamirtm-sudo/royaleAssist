@@ -169,7 +169,11 @@ class Analyzer(
             ocr.recognizeDetailed(img, scale)
         }
         val lines0 = rec.merged.map { it.copy(warmth = ColorStats.warmFraction(src, it.box)) }
-        val pick0 = if (vsScreen) VsScreenDetector.pickOpponent(lines0, src.width, src.height) else NamePicker.pick(lines0, exclude)
+        val pick0 = if (vsScreen) VsScreenDetector.pickOpponent(lines0, src.width, src.height) else NamePicker.pick(lines0, exclude).let { p ->
+            // A clan may be *named* like a tag ("Clan #QPLRJQ98"): keep that line as the clan.
+            val tagLine = lines0.firstOrNull { TAG_IN_CLAN.containsMatchIn(it.text) && it !== p.name }
+            if (p.name != null && p.clan == null && !p.noClan && tagLine != null) p.copy(clan = tagLine) else p
+        }
         var o = OcrOutcome(lines0, pick0, false, 0, mode = "full-screen", crop = src, raw = rec.raw)
         if (secondPass && !isCleanLatinIdentity(pick0)) {
             o = refine(src, o)
@@ -423,3 +427,5 @@ class Analyzer(
         }
     }
 }
+
+private val TAG_IN_CLAN = Regex("#\\s*[0289PYLQGRJCUVO]{6,10}\\b", RegexOption.IGNORE_CASE)

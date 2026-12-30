@@ -10,6 +10,8 @@ data class PlayerHit(
     val tag: String,          // without '#'
     val clanName: String? = null,
     val clanTag: String? = null,
+    /** From a clan member list, when the source has it. */
+    val trophies: Int? = null,
 )
 
 /** Basic stats shown in the panel. Every field is optional because the sources differ. */
