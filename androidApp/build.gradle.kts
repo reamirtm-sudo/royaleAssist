@@ -16,6 +16,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = "com.macle.royaleassist"
         minSdk = 26
         targetSdk = 35
@@ -112,4 +113,9 @@ dependencies {
     implementation(libs.tesseract4android)
 
     testImplementation(libs.junit)
+
+    // Nickname recognition bench, run on an emulator by .github/workflows/nick-bench.yml
+    androidTestImplementation(libs.junit)
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
