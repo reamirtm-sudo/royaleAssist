@@ -38,7 +38,7 @@ jobs:
           arch: x86_64
           script: |
             adb logcat -G 8M
-            ./gradlew :androidApp:connectedDebugAndroidTest > gradle.txt 2>&1 || tail -n 150 gradle.txt > failed.txt
+            ./gradlew :androidApp:connectedDebugAndroidTest -Pbench > gradle.txt 2>&1 || tail -n 150 gradle.txt > failed.txt
             adb logcat -d -s BENCH:I > bench.txt
             cat bench.txt
       - name: Publish the score
