@@ -126,7 +126,7 @@ if (providers.gradleProperty("bench").isPresent) {
         resolutionStrategy.dependencySubstitution {
             for (s in listOf("", "-chinese", "-japanese", "-korean", "-devanagari")) {
                 substitute(module("com.google.android.gms:play-services-mlkit-text-recognition$s"))
-                    .using(module("com.google.mlkit:text-recognition$s:16.0.1"))
+                    .using(module("com.google.mlkit:text-recognition$s:16.0.1")).withoutArtifactSelectors()
             }
         }
     }
