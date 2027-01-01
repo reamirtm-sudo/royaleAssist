@@ -1,0 +1,128 @@
+diff --git a/shared/src/commonMain/kotlin/com/macle/royaleassist/lookup/LookupChain.kt b/shared/src/commonMain/kotlin/com/macle/royaleassist/lookup/LookupChain.kt
+index 584fa07..100e1dd 100644
+--- a/shared/src/commonMain/kotlin/com/macle/royaleassist/lookup/LookupChain.kt
++++ b/shared/src/commonMain/kotlin/com/macle/royaleassist/lookup/LookupChain.kt
+@@ -500,18 +500,56 @@ class LookupChain(
+         val shown = ctx.hint.trophies ?: return null
+         val pool = ctx.candidates.values
+             .filter {
+-                if (ctx.clan != null) it.clanSim >= 1.0
++                if (ctx.clan != null) it.clanSim >= 1.0 || it.nameSim >= 0.99
+                 else ctx.hint.noClan && it.nameSim >= 0.9
+             }
+-            .sortedByDescending { it.nameSim }
+-        // Member lists that carry trophies need no extra request.
+-        pool.filter { it.hit.trophies == shown }.singleOrNull()?.let { return it }
+-        pool.filter { it.hit.trophies == null && it.nameSim >= 0.6 }.take(3).firstOrNull { hasTrophies(ctx, it.hit, shown) }?.let { return it }
++            .sortedWith(compareByDescending<Scored> { it.clanSim }.thenByDescending { it.nameSim })
++        singleByTrophies(ctx, pool)?.let { return it }
+         return byTagInClanName(ctx, shown)
+     }
+ 
++    /** The OCR sometimes drops the leading "1" of a five-digit trophy count. */
++    private fun sameTrophies(actual: Int?, shown: Int) =
++        actual != null && (actual == shown || shown in 1000..4999 && actual == shown + 10_000)
++
++    /**
++     * The one player of [pool] whose trophies are those on screen. With a token up to
++     * [TROPHY_CHECKS] profiles are read from the official API, ten at a time.
++     */
++    private suspend fun singleByTrophies(ctx: Ctx, pool: List<Scored>): Scored? {
++        val shown = ctx.hint.trophies ?: return null
++        // Member lists that carry trophies need no extra request.
++        val listed = pool.filter { sameTrophies(it.hit.trophies, shown) }
++        if (listed.isNotEmpty()) return listed.singleOrNull()
++        val unknown = pool.filter { it.hit.trophies == null }
++        val token = ctx.token
++        if (token == null) return unknown.take(3).firstOrNull { hasTrophies(ctx, it.hit, shown) }
++        val matches = mutableListOf<Scored>()
++        var read = 0
++        for (batch in unknown.take(TROPHY_CHECKS).chunked(10)) {
++            val found = coroutineScope {
++                batch.map { c ->
++                    async {
++                        try {
++                            c.takeIf { sameTrophies(api.player(c.hit.tag, token).trophies, shown) }
++                        } catch (e: CancellationException) {
++                            throw e
++                        } catch (e: Exception) {
++                            null
++                        }
++                    }
++                }.map { it.await() }
++            }
++            matches += found.filterNotNull()
++            read += batch.size
++            if (matches.isNotEmpty()) break
++        }
++        ctx.log("trophies: ${matches.size} of $read profiles have $shown (${pool.size} candidates)")
++        return matches.singleOrNull()
++    }
++
+     private suspend fun hasTrophies(ctx: Ctx, hit: PlayerHit, shown: Int): Boolean = try {
+-        fetchStats(ctx, hit).trophies == shown
++        sameTrophies(fetchStats(ctx, hit).trophies, shown)
+     } catch (e: CancellationException) {
+         throw e
+     } catch (e: Exception) {
+@@ -538,7 +576,7 @@ class LookupChain(
+             }
+             val match = members
+                 .map { ctx.sc(PlayerHit(it.name, tagNoHash(it.tag), ctx.clan, tag, it.trophies)) }
+-                .filter { it.hit.trophies == shown && it.nameSim >= 0.6 }
++                .filter { sameTrophies(it.hit.trophies, shown) && it.nameSim >= 0.6 }
+                 .singleOrNull()
+             if (match != null) return match
+         }
+@@ -550,6 +588,14 @@ class LookupChain(
+         val tied = strongs.filter { it.score >= best.score - TIE_MARGIN }.sortedByDescending { it.score }
+         if (tied.size == 1) return finish(ctx, best, strategy, alternatives(ctx, best), strong = true)
+         ctx.log("${tied.size} players fit equally (${ctx.hint.describe()}): " + tied.take(8).joinToString { "'${it.hit.name}' #${it.hit.tag}" })
++        // Many namesakes: the exact trophies on screen usually single one out.
++        singleByTrophies(ctx, tied)?.let { pick ->
++            return finish(
++                ctx, pick, strategy,
++                tied.filter { it.hit.tag != pick.hit.tag }.map { it.hit }.take(5), strong = true,
++                note = "Matched by the trophies on screen among ${tied.size} players named like this.",
++            )
++        }
+         val checked = tied.take(MAX_RECENCY_CHECKS)
+         val nowSec = clock() / 1000
+         val rec = byRecency(checked, lastBattleTimes(ctx, checked), nowSec)
+@@ -621,6 +667,14 @@ class LookupChain(
+         val tied = ctx.candidates.values.filter { it.score >= best.score - TIE_MARGIN && it.nameSim >= MIN_NAME_SIM }
+             .sortedByDescending { it.score }
+         if (tied.size <= 1) return best
++        // Many namesakes: the exact trophies on screen usually single one out.
++        singleByTrophies(ctx, tied)?.let { pick ->
++            return finish(
++                ctx, pick, strategy,
++                tied.filter { it.hit.tag != pick.hit.tag }.map { it.hit }.take(5), strong = true,
++                note = "Matched by the trophies on screen among ${tied.size} players named like this.",
++            )
++        }
+         val checked = tied.take(MAX_RECENCY_CHECKS)
+         val nowSec = clock() / 1000
+         val rec = byRecency(checked, lastBattleTimes(ctx, checked), nowSec)
+@@ -1088,6 +1142,8 @@ class LookupChain(
+         /** Below this OCR confidence, ask the user to confirm the detected text before showing decks. */
+         const val MIN_OCR_CONFIDENCE_FOR_AUTO_MATCH = 0.45f
+         /** Short (<= 4 characters) or emoji-decorated names: the name search is hopeless, check many clans. */
++        /** Profiles read at most to find the namesake with the trophies on screen. */
++        private const val TROPHY_CHECKS = 40
+         const val MAX_CLAN_PAGES_WIDE = 20
+         const val CLAN_PAGE_CONCURRENCY = 4
+         const val DEFAULT_CLAN_PAGE_CONCURRENCY = 2
+diff --git a/shared/src/commonMain/kotlin/com/macle/royaleassist/pipeline/Analyzer.kt b/shared/src/commonMain/kotlin/com/macle/royaleassist/pipeline/Analyzer.kt
+index b671346..5f63f01 100644
+--- a/shared/src/commonMain/kotlin/com/macle/royaleassist/pipeline/Analyzer.kt
++++ b/shared/src/commonMain/kotlin/com/macle/royaleassist/pipeline/Analyzer.kt
+@@ -408,6 +408,8 @@ class Analyzer(
+             ) return false
+             val letters = Scripts.letterCount(name.text)
+             if (letters >= 2 && name.confidence >= 0.45f && name.text.all { it in 'a'..'z' || it in 'A'..'Z' }) return false
++            // A short plain name like "djd" was turned into Greek by the fallback model.
++            if (letters >= 3 && name.confidence >= 0.25f && name.text.all { it in 'a'..'z' || it in 'A'..'Z' }) return false
+             val fit = Scripts.fitFraction(name.text, name.source)
+             return name.confidence < 0.5f || letters < 2 || fit < 0.5
+         }
