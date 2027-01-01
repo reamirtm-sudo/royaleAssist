@@ -668,13 +668,7 @@ class LookupChain(
             .sortedByDescending { it.score }
         if (tied.size <= 1) return best
         // Many namesakes: the exact trophies on screen usually single one out.
-        singleByTrophies(ctx, tied)?.let { pick ->
-            return finish(
-                ctx, pick, strategy,
-                tied.filter { it.hit.tag != pick.hit.tag }.map { it.hit }.take(5), strong = true,
-                note = "Matched by the trophies on screen among ${tied.size} players named like this.",
-            )
-        }
+        singleByTrophies(ctx, tied)?.let { return it }
         val checked = tied.take(MAX_RECENCY_CHECKS)
         val nowSec = clock() / 1000
         val rec = byRecency(checked, lastBattleTimes(ctx, checked), nowSec)
