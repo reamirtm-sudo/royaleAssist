@@ -35,8 +35,10 @@ class GlassDrawable(private val density: Float) : Drawable() {
             canvas.drawRoundRect(0f, 0f, w, h, 28 * density, 28 * density, paint)
             return
         }
-        val source = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        matrix.setScale(w / bmp.width, h / bmp.height)
+        val soft = Bitmap.createScaledBitmap(bmp, bmp.width / 4 + 1, bmp.height / 4 + 1, true)
+        val source = BitmapShader(soft, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        matrix.setScale(w / soft.width, h / soft.height)
+        source.filterMode = BitmapShader.FILTER_MODE_LINEAR
         source.setLocalMatrix(matrix)
         shader.setInputShader("img", source)
         shader.setFloatUniform("size", w, h)
@@ -85,7 +87,7 @@ class GlassDrawable(private val density: Float) : Drawable() {
             }
 
             half3 frost(float2 p) {
-                float r = dp;
+                float r = 2.5 * dp;
                 half3 c = img.eval(p).rgb * 0.4;
                 c += (img.eval(p + float2(r, 0)).rgb + img.eval(p - float2(r, 0)).rgb
                     + img.eval(p + float2(0, r)).rgb + img.eval(p - float2(0, r)).rgb) * 0.15;
