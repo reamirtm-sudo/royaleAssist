@@ -297,7 +297,7 @@ fun Panel(
                 .clip(mini)
                 .background(if (LocalGlass.current) Color.Transparent else Color(0xE6101216))
                 .border(1.dp, Color.White.copy(alpha = if (LocalGlass.current) 0f else 0.14f), mini)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onPin)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose) // a tap anywhere closes the card
                 .padding(MINI_DECK_GAP)
         ) {
             val r = (state as? PanelState.Result)?.result
@@ -336,12 +336,6 @@ fun Panel(
                     ) {
                         Text("↻", color = Royal.Gold, style = MaterialTheme.typography.labelLarge)
                     }
-                }
-                Box(
-                    Modifier.size(22.dp).clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(RoyalIcons.Close, contentDescription = "Close deck panel", tint = Royal.Mist, modifier = Modifier.size(14.dp))
                 }
             }
             if (decks.isNotEmpty()) {

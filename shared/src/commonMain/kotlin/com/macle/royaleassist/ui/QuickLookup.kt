@@ -93,29 +93,29 @@ fun QuickLookup(
         run()
     }
     val colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = Royal.Gold,
-        unfocusedBorderColor = Royal.Border,
-        focusedLabelColor = Royal.Gold,
-        cursorColor = Royal.Elixir,
-        focusedContainerColor = Royal.Night,
-        unfocusedContainerColor = Royal.Night,
+        focusedBorderColor = Site.Gold,
+        unfocusedBorderColor = Site.Border,
+        focusedLabelColor = Site.Gold,
+        cursorColor = Site.Elixir,
+        focusedContainerColor = Site.Night,
+        unfocusedContainerColor = Site.Night,
     )
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(Royal.SurfaceRaised)
-            .border(1.dp, Royal.Border, RoundedCornerShape(24.dp))
+            .background(Site.SurfaceRaised)
+            .border(1.dp, Site.Border, RoundedCornerShape(24.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("PLAYER SEARCH", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
-                Text("Find a player", style = MaterialTheme.typography.titleMedium, color = Royal.Parchment)
+                Text("PLAYER SEARCH", style = MaterialTheme.typography.labelSmall, color = Site.Elixir)
+                Text("Find a player", style = MaterialTheme.typography.titleMedium, color = Site.Parchment)
             }
-            Text("01 / SEARCH", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+            Text("01 / SEARCH", style = MaterialTheme.typography.labelSmall, color = Site.Mist)
         }
-        Text("Enter the in-game name and clan to confirm the right profile.", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+        Text("Enter the in-game name and clan to confirm the right profile.", style = MaterialTheme.typography.bodySmall, color = Site.Mist)
         Spacer(Modifier.height(2.dp))
         OutlinedTextField(
             value = name, onValueChange = { name = it }, label = { Text("Player name or #tag") }, singleLine = true,
@@ -132,8 +132,8 @@ fun QuickLookup(
             PillButton(if (busy) "Searching…" else "Search player", primary = true) { run() }
             if (busy) {
                 Spacer(Modifier.width(10.dp))
-                CircularProgressIndicator(modifier = Modifier.height(20.dp), color = Royal.Elixir, strokeWidth = 2.dp)
-                Text("Checking identity", modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+                CircularProgressIndicator(modifier = Modifier.height(20.dp), color = Site.Elixir, strokeWidth = 2.dp)
+                Text("Checking identity", modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Site.Mist)
             }
         }
         result?.let { r ->
@@ -149,12 +149,12 @@ fun QuickLookup(
             } else {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(Royal.Night).border(1.dp, Royal.Border, RoundedCornerShape(18.dp))
+                        .background(Site.Night).border(1.dp, Site.Border, RoundedCornerShape(18.dp))
                         .padding(14.dp),
                 ) {
-                    Text("PLAYER NOT CONFIRMED", style = MaterialTheme.typography.labelSmall, color = Royal.Danger)
+                    Text("PLAYER NOT CONFIRMED", style = MaterialTheme.typography.labelSmall, color = Site.Danger)
                     Spacer(Modifier.height(5.dp))
-                    Text(r.error ?: "The profile could not be confirmed. No deck is shown.", style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+                    Text(r.error ?: "The profile could not be confirmed. No deck is shown.", style = MaterialTheme.typography.bodySmall, color = Site.Mist)
                     if (r.needsVerification) {
                         Spacer(Modifier.height(8.dp))
                         PillButton("Verify RoyaleAPI", primary = true) { navigator.openVerify(r.query) }
@@ -162,21 +162,21 @@ fun QuickLookup(
                     val candidates = (listOfNotNull(r.hit) + r.alternatives).distinctBy { it.tag }.take(4)
                     if (candidates.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
-                        Text("Choose the correct profile", style = MaterialTheme.typography.labelLarge, color = Royal.Parchment)
+                        Text("Choose the correct profile", style = MaterialTheme.typography.labelLarge, color = Site.Parchment)
                         candidates.forEach { candidate ->
                             Row(
                                 Modifier.fillMaxWidth().padding(top = 7.dp)
-                                    .clip(RoundedCornerShape(13.dp)).background(Royal.SurfaceRaised)
+                                    .clip(RoundedCornerShape(13.dp)).background(Site.SurfaceRaised)
                                     .clickable(enabled = !busy) { selectCandidate(candidate.tag) }
                                     .padding(horizontal = 12.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(candidate.name, style = MaterialTheme.typography.bodyMedium, color = Royal.Elixir)
+                                    Text(candidate.name, style = MaterialTheme.typography.bodyMedium, color = Site.Elixir)
                                     Text("#${candidate.tag}" + (candidate.clanName?.let { "  ·  $it" } ?: ""),
-                                        style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+                                        style = MaterialTheme.typography.labelSmall, color = Site.Mist)
                                 }
-                                Text("SELECT", style = MaterialTheme.typography.labelSmall, color = Royal.Gold)
+                                Text("SELECT", style = MaterialTheme.typography.labelSmall, color = Site.Gold)
                             }
                         }
                     }

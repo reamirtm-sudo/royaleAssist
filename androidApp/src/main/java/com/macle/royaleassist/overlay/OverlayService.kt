@@ -690,32 +690,26 @@ class OverlayService : Service() {
     }
 
     private fun onBubbleTap(forceScan: Boolean = false): Boolean {
-        if (job?.isActive == true) return false
+        // ↻ always wins over a scan still running; a bubble tap waits for it.
+        if (job?.isActive == true && !forceScan) return false
+        // The bubble is a switch: with a card up it puts it away (or pulls a stashed one back),
+        // with nothing up it reads the screen. The same opponent comes back from the screen cache.
+        if (!forceScan && panel.value !is PanelState.Hidden) {
+            if (tuckedSide != 0) {
+                tuckedSide = 0
+                slideTo(homeX)
+                scheduleHide()
+            } else {
+                showPanel(PanelState.Hidden)
+            }
+            return true
+        }
         if (app.ownScreensResumed > 0) {
             // Our own setup/history screen is in front: reading it would "find" players named
             // "Overlay" or "Permissions".
             L.i("service: own screen in front, not scanning")
             showPanel(PanelState.NotFound("Open the game first: royaleAssist is on screen."))
             return false
-        }
-        // A confirmed deck is already in memory. A normal bubble tap simply keeps/reopens it;
-        // the compact card's refresh control is the explicit request for a new screen scan.
-        if (!forceScan) {
-            val current = panel.value as? PanelState.Result
-            val currentResult = current?.result
-            val hasCurrentDeck = currentResult?.stats != null && currentResult.strongMatch &&
-                decksFor(currentResult, prefs.value.decksToShow).isNotEmpty()
-            if (hasCurrentDeck) {
-                L.i("service: confirmed deck already visible; no capture or lookup needed")
-                return true
-            }
-            if (panel.value is PanelState.Hidden) {
-                lastSuccessfulPanel?.let { remembered ->
-                    L.i("service: reopening confirmed deck #${remembered.result?.stats?.tag} from memory; no capture, OCR or network")
-                    showPanel(remembered, pinRequested = true)
-                    return true
-                }
-            }
         }
         if (regionRoot != null) removeRegionWindow()
         if (!capturer.isActive) {
@@ -725,11 +719,17 @@ class OverlayService : Service() {
             return false
         }
         lastSuccessfulPanel = null
-        job = scope.launch { runScan() }
+        val running = job
+        running?.cancel()
+        job = scope.launch {
+            running?.join() // let it restore the overlays before the next capture
+            runScan(fresh = forceScan)
+        }
         return true
     }
 
-    private suspend fun runScan() {
+    /** [fresh] ignores the remembered answer for an identical screen and searches again. */
+    private suspend fun runScan(fresh: Boolean = false) {
         busy.value = true
         val keepPinned = pinned.value
         // Every ImageReader frame is a full-resolution bitmap. Keep one clear owner and recycle it
@@ -757,7 +757,7 @@ class OverlayService : Service() {
             val tHash0 = System.currentTimeMillis()
             // The shared code works on plain ARGB pixels; one copy of the frame serves the hash, OCR and keys.
             val frame = withContext(Dispatchers.Default) { bmp.toArgbImage() }
-            val hit = try {
+            val hit = if (fresh) null else try {
                 withContext(Dispatchers.Default) { app.screenCache.find(frame) }
             } catch (e: CancellationException) {
                 throw e

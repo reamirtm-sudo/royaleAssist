@@ -1,5 +1,10 @@
 package com.macle.royaleassist.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -117,83 +122,69 @@ fun SetupScreen(
     }
     fun setOverlay(change: (OverlayPrefs) -> OverlayPrefs) { scope.launch { settings.updateOverlayPrefs(change) } }
 
+    LaunchedEffect(page) { Site.dark = page == "Overlay" }
+
+    SiteTheme {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Royal.Night)
+            .background(Color.Black) // behind the status bar, whose icons are light
             .safeDrawingPadding()
+            .background(Site.Night)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(bottom = 20.dp),
     ) {
-        Column(Modifier.padding(horizontal = 2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp))
-                        .background(Brush.linearGradient(listOf(Royal.Gold, Royal.Elixir))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("RA", style = MaterialTheme.typography.titleMedium, color = Royal.Night)
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("CLASH ROYALE COMPANION", style = MaterialTheme.typography.labelSmall, color = Royal.Elixir)
-                    Text("RoyaleAssist", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
-                }
-                Pill("History", primary = false) { navigator.openHistory() }
-            }
-            Spacer(Modifier.height(2.dp))
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF173D2A), Color(0xFF17201D), Color(0xFF14171C))))
-                    .border(1.dp, Royal.Gold.copy(alpha = 0.30f), RoundedCornerShape(26.dp))
-                    .padding(20.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (overlay != null && status.running) "● BUBBLE ACTIVE" else if (overlay != null) "● BATTLE COMPANION"
-                        else if (capture != null) "● SCREEN SCAN" else "● PLAYER SEARCH",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Royal.Elixir,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        when (royaleApi.status) {
-                            RoyaleApiStatus.Verified -> "API READY"
-                            RoyaleApiStatus.NeedsVerification -> "VERIFY API"
-                            RoyaleApiStatus.Unknown -> "CHECKING API"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when (royaleApi.status) {
-                            RoyaleApiStatus.Verified -> Royal.Elixir
-                            RoyaleApiStatus.NeedsVerification -> Royal.Danger
-                            RoyaleApiStatus.Unknown -> Royal.Mist
-                        },
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                Text("Know every move.", style = MaterialTheme.typography.headlineSmall, color = Royal.Parchment)
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    "Identify opponents. Confirm their profile. Explore the decks they actually play.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Royal.Mist,
-                )
-                Spacer(Modifier.height(17.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    HeroTag("SCAN")
-                    HeroTag("VERIFY")
-                    HeroTag("DECK HISTORY")
-                }
-            }
+        Row(
+            Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 22.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("RoyaleAssist", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
+            Text(
+                "History",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color(0xFF2997FF),
+                modifier = Modifier.clickable { navigator.openHistory() },
+            )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Hero(
+            title = when (page) {
+                "Overlay" -> "Liquid Glass."
+                "Advanced" -> "Under the hood."
+                else -> "Know their deck."
+            },
+            subtitle = when (page) {
+                "Overlay" -> "See through. Stay focused."
+                "Advanced" -> "Lookup, token and debugging."
+                else -> "Before they play it."
+            },
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
             ChoiceChip("Home", selected = page == "Home") { page = "Home" }
             ChoiceChip("Overlay", selected = page == "Overlay") { page = "Overlay" }
             ChoiceChip("Advanced", selected = page == "Advanced") { page = "Advanced" }
         }
+        if (page == "Home") {
+            ProductShot()
+            Column(
+                Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 24.dp, vertical = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("One tap.", fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF5F5F7))
+                Text("Eight cards.", fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, color = Color(0xFF86868B))
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Tap the bubble to see the deck. Tap the card to close it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFA1A1A6),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
         if (page == "Home") {
             if (capture != null) CaptureSection(capture, prefs.decksToShow, navigator)
@@ -284,7 +275,7 @@ fun SetupScreen(
                             else -> "The last ${prefs.decksToShow} unique decks, newest first; use the arrows on the card to step through them."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Royal.Mist,
+                        color = Site.Mist,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -299,7 +290,7 @@ fun SetupScreen(
                     "Open a battle, long-press the bubble (or tap Set scan region and switch to the game), " +
                     "then drag the box over the opponent's name and clan.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Royal.Mist,
+                color = Site.Mist,
             )
             Text(
                 "Now: x ${(region.left * 100).toInt()}–${(region.right * 100).toInt()}%, " +
@@ -330,7 +321,7 @@ fun SetupScreen(
                     "and players can be found through their clan. Create a key at developer.clashroyale.com with the IP " +
                     "${OfficialApi.PROXY_IP} (the RoyaleAPI proxy).",
                 style = MaterialTheme.typography.bodySmall,
-                color = Royal.Mist,
+                color = Site.Mist,
             )
             Spacer(Modifier.height(8.dp))
             RoyalField(
@@ -347,11 +338,11 @@ fun SetupScreen(
                     scope.launch { settings.setApiToken(null); tokenSaved = false }
                 }
             }
-            if (tokenSaved) Text("Token saved.", color = Royal.Gold, style = MaterialTheme.typography.bodySmall)
+            if (tokenSaved) Text("Token saved.", color = Site.Gold, style = MaterialTheme.typography.bodySmall)
             Text(
                 "Without a token, lookups use royaleapi.com, which asks for a one-time browser check.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Royal.Mist,
+                color = Site.Mist,
                 modifier = Modifier.padding(top = 10.dp),
             )
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -365,9 +356,9 @@ fun SetupScreen(
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = when (royaleApi.status) {
-                        RoyaleApiStatus.Verified -> Royal.Gold
-                        RoyaleApiStatus.NeedsVerification -> Royal.Danger
-                        RoyaleApiStatus.Unknown -> Royal.Mist
+                        RoyaleApiStatus.Verified -> Site.Gold
+                        RoyaleApiStatus.NeedsVerification -> Site.Danger
+                        RoyaleApiStatus.Unknown -> Site.Mist
                     },
                     maxLines = 1,
                     modifier = Modifier.padding(start = 10.dp),
@@ -377,7 +368,7 @@ fun SetupScreen(
             Text(
                 "A player scanned again within this time is shown instantly from the phone, without network. Refresh in the pinned card fetches fresh data.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Royal.Mist,
+                color = Site.Mist,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 CacheTtl.entries.forEach { t ->
@@ -390,7 +381,7 @@ fun SetupScreen(
             Text(
                 "Type a player name (or a #tag) to check the lookup without the game. Uses the settings above, including the deck view.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Royal.Mist,
+                color = Site.Mist,
             )
             Spacer(Modifier.height(8.dp))
             RoyalField(value = query, onChange = { query = it }, label = "Player name or #tag")
@@ -445,7 +436,9 @@ fun SetupScreen(
             }
         }
         }
+        }
         Spacer(Modifier.height(24.dp))
+    }
     }
 }
 
@@ -501,7 +494,7 @@ private fun CaptureSection(capture: ScreenCaptureControls, decksToShow: Int, nav
             last = true,
         )
         st.message?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = Royal.Gold, modifier = Modifier.padding(top = 10.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Site.Gold, modifier = Modifier.padding(top = 10.dp))
         }
         val shown = result
         if (shown != PanelState.Hidden) {
@@ -543,7 +536,7 @@ private fun HeroTag(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelSmall,
-        color = Royal.Parchment,
+        color = Site.Parchment,
         modifier = Modifier.clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.08f))
             .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
@@ -551,18 +544,57 @@ private fun HeroTag(text: String) {
     )
 }
 
+/** A huge centred headline with a grey second line. */
+@Composable
+private fun Hero(title: String, subtitle: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 40.dp, bottom = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, fontSize = 38.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold, color = Site.Parchment, textAlign = TextAlign.Center)
+        Text(subtitle, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = Site.Mist, textAlign = TextAlign.Center)
+    }
+}
+
+/** The deck card shown like a product: tilted, floating, with placeholder cards. */
+@Composable
+private fun ProductShot() {
+    val colors = listOf(0xFF8E5CF7, 0xFFFF9F0A, 0xFFFF375F, 0xFF30B0C7, 0xFFBF8F5A, 0xFF5E5CE6, 0xFFAC39C4, 0xFF34A853)
+    Box(Modifier.fillMaxWidth().background(Color(0xFFF5F5F7)).padding(vertical = 44.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier
+                .rotate(-5f)
+                .shadow(28.dp, RoundedCornerShape(28.dp))
+                .background(Color(0xFF2C2C30), RoundedCornerShape(28.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Opponent", style = MaterialTheme.typography.titleMedium, color = Color.White)
+            colors.chunked(4).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { c ->
+                        Box(
+                            Modifier.size(width = 54.dp, height = 66.dp).clip(RoundedCornerShape(11.dp))
+                                .background(Brush.verticalGradient(listOf(Color(c), Color(c).copy(alpha = 0.6f)))),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
-        color = if (selected) Royal.Night else Royal.Gold,
+        color = if (selected) Site.Night else Site.Parchment,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) Royal.Gold else Color.Transparent)
-            .border(1.dp, Royal.Gold, RoundedCornerShape(50))
+            .background(if (selected) Site.Parchment else Site.Navy)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
     )
 }
 
@@ -571,13 +603,12 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Royal.Navy)
-            .border(1.dp, Royal.Slate.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
-            .padding(17.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(Site.Navy)
+            .padding(24.dp)
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
-        Spacer(Modifier.height(10.dp))
+        Text("$title.", fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, color = Site.Parchment)
+        Spacer(Modifier.height(14.dp))
         content()
     }
 }
@@ -597,9 +628,9 @@ private fun SliderRow(
     var local by remember(value) { mutableStateOf(value) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Text(valueText, style = MaterialTheme.typography.bodyMedium, color = Royal.Gold)
+        Text(valueText, style = MaterialTheme.typography.bodyMedium, color = Site.Gold)
     }
-    if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+    if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Site.Mist)
     Slider(
         value = local,
         onValueChange = { local = it },
@@ -607,7 +638,7 @@ private fun SliderRow(
         valueRange = range,
         steps = steps,
         enabled = enabled,
-        colors = SliderDefaults.colors(thumbColor = Royal.Gold, activeTrackColor = Royal.Gold, inactiveTrackColor = Royal.Slate),
+        colors = SliderDefaults.colors(thumbColor = Site.Gold, activeTrackColor = Site.Gold, inactiveTrackColor = Site.Slate),
     )
 }
 
@@ -616,13 +647,13 @@ private fun SwitchRow(title: String, body: String, checked: Boolean, onChange: (
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = Site.Mist)
         }
         Spacer(Modifier.width(8.dp))
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Royal.Gold, checkedThumbColor = Royal.Night),
+            colors = SwitchDefaults.colors(checkedTrackColor = Site.Gold, checkedThumbColor = Color.White),
         )
     }
 }
@@ -634,16 +665,16 @@ private fun Step(done: Boolean, title: String, body: String, action: Pair<String
             Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(if (done) Royal.Gold else Color.Transparent)
-                .border(2.dp, Royal.Gold, CircleShape),
+                .background(if (done) Site.Gold else Color.Transparent)
+                .border(2.dp, Site.Gold, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (done) Text("✓", color = Royal.Night, style = MaterialTheme.typography.labelSmall)
+            if (done) Text("✓", color = Site.Night, style = MaterialTheme.typography.labelSmall)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Royal.Parchment)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = Royal.Mist)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Site.Parchment)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = Site.Mist)
             if (action != null) {
                 Spacer(Modifier.height(6.dp))
                 Pill(action.first, primary = !done, onClick = action.second)
@@ -662,10 +693,10 @@ private fun RoyalField(value: String, onChange: (String) -> Unit, label: String,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Royal.Gold,
-            unfocusedBorderColor = Royal.Slate,
-            focusedLabelColor = Royal.Gold,
-            cursorColor = Royal.Gold,
+            focusedBorderColor = Site.Gold,
+            unfocusedBorderColor = Site.Slate,
+            focusedLabelColor = Site.Gold,
+            cursorColor = Site.Gold,
         ),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -676,13 +707,12 @@ private fun Pill(text: String, primary: Boolean, onClick: () -> Unit) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
-        color = if (primary) Royal.Night else Royal.Gold,
+        color = if (primary) Color.White else Site.Gold,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (primary) Royal.Gold else Color.Transparent)
-            .border(1.5.dp, Royal.Gold, RoundedCornerShape(50))
+            .background(if (primary) Site.Gold else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = if (primary) 22.dp else 4.dp, vertical = 11.dp),
     )
 }
 
@@ -693,47 +723,47 @@ private fun ResultCard(r: LookupResult) {
             .padding(top = 14.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Royal.Navy)
+            .background(Site.Navy)
             .padding(14.dp)
     ) {
         val s = r.stats
         if (s != null) {
-            Text(s.name, style = MaterialTheme.typography.headlineSmall, color = Royal.Elixir)
-            Text("#${s.tag}", style = MaterialTheme.typography.titleMedium, color = Royal.Gold)
+            Text(s.name, style = MaterialTheme.typography.headlineSmall, color = Site.Elixir)
+            Text("#${s.tag}", style = MaterialTheme.typography.titleMedium, color = Site.Gold)
             Text(
                 (if (r.strongMatch) "Match" else "Best guess") + " (${(r.confidence * 100).toInt()}%) for ${r.hint.describe()}" +
                     (r.note?.let { ". $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (r.strongMatch) Royal.Mist else Royal.Gold,
+                color = if (r.strongMatch) Site.Mist else Site.Gold,
             )
             if (r.alternatives.isNotEmpty()) {
                 Text(
                     "Other candidates: " + r.alternatives.joinToString { "${it.name} #${it.tag} (${it.clanName ?: "no clan"})" },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Royal.Mist,
+                    color = Site.Mist,
                 )
             }
             s.clanName?.let { Text(it + (s.clanTag?.let { t -> "  #$t" } ?: ""), style = MaterialTheme.typography.bodyMedium) }
             if (r.recentDecks.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text("Recent unique decks (${r.lastBattle?.source ?: ""})", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+                Text("Recent unique decks (${r.lastBattle?.source ?: ""})", style = MaterialTheme.typography.labelSmall, color = Site.Mist)
                 r.recentDecks.forEach { d ->
                     Box(Modifier.width(260.dp).padding(top = 4.dp)) { DeckGrid(d.cards) }
-                    Text(BattleLog.usageLine(d), style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+                    Text(BattleLog.usageLine(d), style = MaterialTheme.typography.labelSmall, color = Site.Mist)
                 }
                 Spacer(Modifier.height(6.dp))
             } else r.lastBattle?.let { b ->
                 Spacer(Modifier.height(8.dp))
-                Text("Last battle deck", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+                Text("Last battle deck", style = MaterialTheme.typography.labelSmall, color = Site.Mist)
                 Box(Modifier.width(260.dp)) { DeckGrid(b) }
                 Text(
                     listOfNotNull(b.mode, BattleLog.relative(b.time)).joinToString(", ") + " (${b.source})",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Royal.Mist,
+                    color = Site.Mist,
                 )
                 Spacer(Modifier.height(6.dp))
             }
-            r.lastBattleError?.let { Text("Last battle: $it", style = MaterialTheme.typography.labelSmall, color = Royal.Gold) }
+            r.lastBattleError?.let { Text("Last battle: $it", style = MaterialTheme.typography.labelSmall, color = Site.Gold) }
             val facts = listOfNotNull(
                 s.trophies?.let { "Trophies $it" + (s.bestTrophies?.let { b -> " (best $b)" } ?: "") },
                 s.expLevel?.let { "Level $it" },
@@ -744,16 +774,16 @@ private fun ResultCard(r: LookupResult) {
                 s.deck.takeIf { it.isNotEmpty() }?.let { "Deck: " + it.joinToString() },
             ) + s.extra.map { "${it.first}: ${it.second}" }
             facts.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Text("Stats from ${s.source}", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
+            Text("Stats from ${s.source}", style = MaterialTheme.typography.labelSmall, color = Site.Mist)
         } else {
-            Text(r.error ?: "Not found", color = Royal.Danger, style = MaterialTheme.typography.titleMedium)
+            Text(r.error ?: "Not found", color = Site.Danger, style = MaterialTheme.typography.titleMedium)
             if (r.needsVerification) Text(
                 "RoyaleAPI wants a one-time browser check. Tap Verify RoyaleAPI, pass it, then look up again.",
-                style = MaterialTheme.typography.bodySmall, color = Royal.Mist,
+                style = MaterialTheme.typography.bodySmall, color = Site.Mist,
             )
         }
         Spacer(Modifier.height(8.dp))
-        Text("How it was found", style = MaterialTheme.typography.labelSmall, color = Royal.Mist)
-        r.log.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Royal.Mist) }
+        Text("How it was found", style = MaterialTheme.typography.labelSmall, color = Site.Mist)
+        r.log.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Site.Mist) }
     }
 }
