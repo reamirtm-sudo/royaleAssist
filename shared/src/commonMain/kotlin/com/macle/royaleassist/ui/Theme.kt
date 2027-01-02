@@ -73,6 +73,8 @@ object Site {
     val Mist get() = if (dark) Color(0xFF86868B) else Color(0xFF6E6E73)
     val Elixir get() = Gold
     val Danger get() = Color(0xFFD70015)
+    val Border get() = if (dark) Color(0xFF2C2C2E) else Color(0xFFE8E8ED)
+    val SurfaceRaised get() = if (dark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
 }
 
 @Composable
